@@ -1,0 +1,95 @@
+package com.firstapp.courvoiturage.book.controller;
+
+import com.firstapp.courvoiturage.book.DTO.ReservationRequest;
+import com.firstapp.courvoiturage.book.entity.Reservation;
+import com.firstapp.courvoiturage.book.service.ReservationService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/reservations")
+@CrossOrigin(origins = "http://localhost:4200") // Adaptez selon l'URL de votre Angular
+public class ReservationController {
+
+    @Autowired
+    private ReservationService reservationService;
+
+    @PostMapping
+    public ResponseEntity<?> createReservation(@RequestBody ReservationRequest request) {
+        try {
+            Reservation nouvelleReservation = reservationService.createReservation(
+                    request.getPassagerId(),
+                    request.getTrajetId(),
+                    request.getNombrePlaces(),
+                    request.getLatDepart(),
+                    request.getLngDepart(),
+                    request.getLatArrivee(),
+                    request.getLngArrivee(),
+                    request.getLieuDepartTexte(),
+                    request.getLieuArriveeTexte()
+            );
+            return ResponseEntity.ok(nouvelleReservation);
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+    // 👇 AJOUTE CET ENDPOINT
+    @GetMapping("/trajet/{trajetId}")
+    public ResponseEntity<?> getByTrajet(@PathVariable Long trajetId) {
+        try {
+            return ResponseEntity.ok(reservationService.getReservationsByTrajet(trajetId));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+    @DeleteMapping("/{id}")
+    public ResponseEntity<?> supprimerReservation(@PathVariable Long id) {
+        try {
+            reservationService.supprimerReservation(id);
+            return ResponseEntity.ok().build();
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+    @PutMapping("/{id}/confirmer")
+    public ResponseEntity<?> confirmer(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(reservationService.confirmerReservation(id));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+    @PutMapping("/{id}/refuser")
+    public ResponseEntity<?> refuser(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(reservationService.refuserReservation(id));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+
+
+    // 👇 AJOUTE : le passager annule lui-même une réservation en attente qui lui appartient
+    @DeleteMapping("/passager/{passagerId}/{reservationId}")
+    public ResponseEntity<?> annulerReservationEnAttente(
+            @PathVariable Long passagerId,
+            @PathVariable Long reservationId) {
+        try {
+            reservationService.annulerReservationEnAttenteParPassager(passagerId, reservationId);
+            return ResponseEntity.ok().build();
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+    @GetMapping("/passager/{passagerId}")
+    public ResponseEntity<?> getByPassager(@PathVariable Long passagerId) {
+        try {
+            return ResponseEntity.ok(reservationService.getReservationsByPassagerDto(passagerId));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+}

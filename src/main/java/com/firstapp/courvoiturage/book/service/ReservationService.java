@@ -1,0 +1,341 @@
+package com.firstapp.courvoiturage.book.service;
+
+import com.firstapp.courvoiturage.book.DTO.ReservationDto;
+import com.firstapp.courvoiturage.book.entity.*;
+import com.firstapp.courvoiturage.book.repository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class ReservationService {
+    private final AvisRepository avisRepository;
+private final GroupeService groupeService;
+    private final ReservationRepository reservationRepository;
+
+    private final TrajetRepository trajetRepository;
+
+    private final UtilisateurRepository utilisateurRepository;
+    private final NotificationRepository notificationRepository;
+    private final TrajetService trajetService;
+    @Transactional
+    public Reservation createReservation(Long passagerId, Long trajetId, int nombrePlaces,
+                                         Double latDepartPassager, Double lngDepartPassager,
+                                         Double latArriveePassager, Double lngArriveePassager,
+                                         String lieuDepartTexte, String lieuArriveeTexte) {
+        Trajet trajet = trajetRepository.findById(trajetId)
+                .orElseThrow(() -> new RuntimeException("Trajet introuvable"));
+
+        Utilisateur passager = utilisateurRepository.findById(passagerId)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+
+        if (trajet.getPlacesDisponibles() < nombrePlaces) {
+            throw new RuntimeException("Pas assez de places disponibles pour ce trajet !");
+        }
+
+        double latDepart = (latDepartPassager != null) ? latDepartPassager : trajet.getLatDepart();
+        double lngDepart = (lngDepartPassager != null) ? lngDepartPassager : trajet.getLngDepart();
+        double latArrivee = (latArriveePassager != null) ? latArriveePassager : trajet.getLatArrivee();
+        double lngArrivee = (lngArriveePassager != null) ? lngArriveePassager : trajet.getLngArrivee();
+
+        BigDecimal prixUnitaire = trajetService.calculerPrixSegment(
+                trajetId, latDepart, lngDepart, latArrivee, lngArrivee);
+        BigDecimal prixTotal = prixUnitaire.multiply(BigDecimal.valueOf(nombrePlaces));
+
+        // 👇 Noms affichables : ceux fournis par le passager, sinon les villes du trajet complet
+        String lieuDepartAffiche = (lieuDepartTexte != null && !lieuDepartTexte.isBlank())
+                ? lieuDepartTexte : trajet.getVilleDepart();
+        String lieuArriveeAffiche = (lieuArriveeTexte != null && !lieuArriveeTexte.isBlank())
+                ? lieuArriveeTexte : trajet.getVilleArrivee();
+
+        Reservation reservation = new Reservation();
+        reservation.setPassager(passager);
+        reservation.setTrajet(trajet);
+        reservation.setNombrePlaces(nombrePlaces);
+        reservation.setStatut(StatutReservation.EN_ATTENTE);
+        reservation.setDateReservation(LocalDateTime.now());
+        reservation.setPrix(prixTotal);
+
+        Reservation saved = reservationRepository.save(reservation);
+
+        if (trajet.getConducteur() != null) {
+            // 👇 Message enrichi : nom du demandeur + segment précis + confirmation "sur votre chemin"
+            String message = passager.getPrenom() + " " + passager.getNom() +
+                    " a demandé " + nombrePlaces + " place(s) sur votre trajet " +
+                    trajet.getVilleDepart() + " → " + trajet.getVilleArrivee() +
+                    " (de " + lieuDepartAffiche + " à " + lieuArriveeAffiche + ", sur votre chemin)" +
+                    " pour " + prixTotal + " DT";
+
+            Notification notif = new Notification();
+            notif.setDestinataire(trajet.getConducteur());
+            notif.setTrajet(trajet);
+            notif.setReservationId(saved.getId());
+            notif.setType(TypeNotification.RESERVATION_DEMANDE);
+            notif.setMessage(message);
+            notif.setLu(false);
+            notif.setDateCreation(LocalDateTime.now());
+            notificationRepository.save(notif);
+        }
+
+        return saved;
+    }
+
+    public List<Reservation> getReservationsByTrajet(Long trajetId) {
+        annulerReservationsNonRepondues();
+        return reservationRepository.findByTrajetId(trajetId);
+    }
+
+    @Transactional
+    public void supprimerReservation(Long reservationId) {
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+
+        Trajet trajet = reservation.getTrajet();
+        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+        trajetRepository.save(trajet);
+
+        notificationRepository.deleteByReservationIdAndType(reservationId, TypeNotification.RESERVATION_DEMANDE);
+
+        reservationRepository.delete(reservation);
+    }
+
+    @Transactional
+    public Reservation confirmerReservation(Long reservationId) {
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+
+        reservation.setStatut(StatutReservation.CONFIRME);
+        Reservation saved = reservationRepository.save(reservation);
+
+        Trajet trajet = reservation.getTrajet();
+        if (trajet.getPlacesDisponibles() < reservation.getNombrePlaces()) {
+            throw new RuntimeException("Plus assez de places disponibles pour confirmer.");
+        }
+        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() - reservation.getNombrePlaces());
+        if (trajet.getPlacesDisponibles() == 0) {
+            trajet.setStatut(StatutTrajet.COMPLET);
+        }
+        trajetRepository.save(trajet);
+
+        notificationRepository.deleteByReservationIdAndType(reservationId, TypeNotification.RESERVATION_DEMANDE);
+
+        String message = "Votre réservation apour le trajet " +
+                trajet.getVilleDepart() + " → " +
+                trajet.getVilleArrivee() +
+                " a été confirmée !";
+
+        Notification notif = new Notification();
+        notif.setDestinataire(reservation.getPassager());
+        notif.setTrajet(trajet);
+        notif.setType(TypeNotification.RESERVATION_CONFIRMEE);
+        notif.setReservationId(saved.getId());
+        notif.setMessage(message);
+        notif.setLu(false);
+        notif.setDateCreation(LocalDateTime.now());
+        notificationRepository.save(notif);
+        groupeService.ajouterMembre(
+                reservation.getTrajet().getId(),
+                reservation.getPassager().getId()
+        );
+
+        return reservation;
+    }
+
+    @Transactional
+    public Reservation refuserReservation(Long reservationId) {
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+
+        Trajet trajet = reservation.getTrajet();
+        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+        trajetRepository.save(trajet);
+
+        reservation.setStatut(StatutReservation.ANNULE);
+        reservationRepository.save(reservation);
+
+        notificationRepository.deleteByReservationIdAndType(reservationId, TypeNotification.RESERVATION_DEMANDE);
+
+        String message = "Votre réservation pour le trajet " +
+                trajet.getVilleDepart() + " → " +
+                trajet.getVilleArrivee() +
+                " a été refusée.";
+
+        Notification notif = new Notification();
+        notif.setDestinataire(reservation.getPassager());
+        notif.setTrajet(trajet);
+        notif.setType(TypeNotification.TRAJET_ANNULE);
+        notif.setMessage(message);
+        notif.setLu(false);
+        notif.setDateCreation(LocalDateTime.now());
+        notificationRepository.save(notif);
+
+        return reservation;
+    }
+
+    public List<Reservation> getReservationsByPassager(Long passagerId) {
+        annulerReservationsNonRepondues();
+        terminerReservationsEtDemanderAvis(passagerId);
+        return reservationRepository.findByPassagerId(passagerId);
+    }
+
+    /**
+     * 👇 NOUVEAU — version DTO, à utiliser côté contrôleur pour éviter
+     * tout problème de sérialisation circulaire JPA (Trajet/Avis/Notification/...).
+     */
+    @Transactional
+    public List<ReservationDto> getReservationsByPassagerDto(Long passagerId) {
+        annulerReservationsNonRepondues();
+        terminerReservationsEtDemanderAvis(passagerId);
+
+        return reservationRepository.findByPassagerId(passagerId)
+                .stream()
+                .map(this::toDto)
+                .collect(Collectors.toList());
+    }
+
+    private ReservationDto toDto(Reservation r) {
+        Trajet trajet = r.getTrajet();
+        Utilisateur conducteur = (trajet != null) ? trajet.getConducteur() : null;
+
+        ReservationDto.ReservationDtoBuilder builder = ReservationDto.builder()
+                .id(r.getId())
+                .nombrePlaces(r.getNombrePlaces())
+                .statut(r.getStatut())
+                .dateReservation(r.getDateReservation())
+                .annulePourNonReponse(r.isAnnulePourNonReponse())
+                .trajetId(trajet != null ? trajet.getId() : null)
+                .villeDepart(trajet != null ? trajet.getVilleDepart() : null)
+                .villeArrivee(trajet != null ? trajet.getVilleArrivee() : null)
+                .dateDepart(trajet != null ? trajet.getDateDepart() : null)
+                .prix(r.getPrix())
+                .conducteurId(conducteur != null ? conducteur.getId() : null)
+                .conducteurNom(conducteur != null ? conducteur.getNom() : null)
+                .conducteurPrenom(conducteur != null ? conducteur.getPrenom() : null);
+
+        // 👇 AJOUTÉ — cherche l'avis existant écrit par ce passager, sur ce conducteur, pour ce trajet
+        if (r.getStatut() == StatutReservation.TERMINE && trajet != null && conducteur != null) {
+            avisRepository.findByAuteurIdAndDestinataireIdAndTrajetId(
+                    r.getPassager().getId(),
+                    conducteur.getId(),
+                    trajet.getId()
+            ).ifPresent(avis -> {
+                builder.avisId(avis.getId());
+                builder.avisNote(avis.getNote());
+                builder.avisCommentaire(avis.getCommentaire());
+            });
+        }
+
+        return builder.build();
+    }
+    /**
+     * ✅ AJOUTÉ
+     * Pour un passager donné : toute réservation CONFIRME dont le trajet est déjà
+     * terminé (dateDepart déjà passée) est marquée TERMINE, et une notification
+     * "AVIS_A_DONNER" est envoyée au passager pour lui demander de noter le trajet.
+     * Le champ avisDemande sert d'anti-doublon (on ne notifie qu'une seule fois).
+     */
+    @Transactional
+    public void terminerReservationsEtDemanderAvis(Long passagerId) {
+        List<Reservation> reservations = reservationRepository.findByPassagerId(passagerId);
+
+        for (Reservation reservation : reservations) {
+            if (reservation.getStatut() != StatutReservation.CONFIRME) {
+                continue;
+            }
+            if (reservation.isAvisDemande()) {
+                continue;
+            }
+
+            Trajet trajet = reservation.getTrajet();
+            if (trajet == null || trajet.getDateDepart() == null) {
+                continue;
+            }
+
+            boolean trajetTermine = trajet.getDateDepart().isBefore(LocalDateTime.now());
+            if (!trajetTermine) {
+                continue;
+            }
+
+            reservation.setStatut(StatutReservation.TERMINE);
+            reservation.setAvisDemande(true);
+            reservationRepository.save(reservation);
+
+            String message = "Votre trajet " + trajet.getVilleDepart() + " → " + trajet.getVilleArrivee() +
+                    " est terminé. Donnez votre avis sur le conducteur !";
+
+            Notification notif = new Notification();
+            notif.setDestinataire(reservation.getPassager());
+            notif.setTrajet(trajet);
+            notif.setReservationId(reservation.getId());
+            notif.setType(TypeNotification.AVIS_A_DONNER);
+            notif.setMessage(message);
+            notif.setLu(false);
+            notif.setDateCreation(LocalDateTime.now());
+            notificationRepository.save(notif);
+        }
+    }
+
+    /**
+     * Annule automatiquement toute réservation encore EN_ATTENTE dont le trajet
+     * a déjà démarré (dateDepart dans le passé) : ça veut dire que le conducteur
+     * n'a jamais répondu (ni confirmé, ni refusé) avant le départ.
+     */
+    @Transactional
+    public void annulerReservationsNonRepondues() {
+        List<Reservation> expirees = reservationRepository
+                .findByStatutAndTrajet_DateDepartBefore(StatutReservation.EN_ATTENTE, LocalDateTime.now());
+
+        for (Reservation reservation : expirees) {
+            Trajet trajet = reservation.getTrajet();
+
+            reservation.setStatut(StatutReservation.ANNULE);
+            reservation.setAnnulePourNonReponse(true);
+            reservationRepository.save(reservation);
+
+            notificationRepository.deleteByReservationIdAndType(
+                    reservation.getId(), TypeNotification.RESERVATION_DEMANDE);
+
+            String message = "Votre réservation pour le trajet " +
+                    trajet.getVilleDepart() + " → " + trajet.getVilleArrivee() +
+                    " a été annulée automatiquement : le conducteur n'a pas répondu avant le départ.";
+
+            Notification notif = new Notification();
+            notif.setDestinataire(reservation.getPassager());
+            notif.setTrajet(trajet);
+            notif.setReservationId(reservation.getId());
+            notif.setType(TypeNotification.TRAJET_ANNULE);
+            notif.setMessage(message);
+            notif.setLu(false);
+            notif.setDateCreation(LocalDateTime.now());
+            notificationRepository.save(notif);
+        }
+    }
+
+    /**
+     * Permet à un passager d'annuler LUI-MÊME une réservation qui lui appartient,
+     * uniquement si elle est encore EN_ATTENTE (pas déjà confirmée ou annulée).
+     */
+    @Transactional
+    public void annulerReservationEnAttenteParPassager(Long passagerId, Long reservationId) {
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+
+        if (!reservation.getPassager().getId().equals(passagerId)) {
+            throw new RuntimeException("Cette réservation ne vous appartient pas.");
+        }
+
+        if (reservation.getStatut() != StatutReservation.EN_ATTENTE) {
+            throw new RuntimeException("Seule une réservation en attente peut être annulée ainsi.");
+        }
+
+        notificationRepository.deleteByReservationIdAndType(reservationId, TypeNotification.RESERVATION_DEMANDE);
+
+        reservationRepository.delete(reservation);
+    }
+}

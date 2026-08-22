@@ -1,0 +1,103 @@
+package com.firstapp.courvoiturage.book.service;
+
+import com.firstapp.courvoiturage.book.DTO.MessageGroupeCreateDto;
+import com.firstapp.courvoiturage.book.DTO.MessageGroupeDto;
+import com.firstapp.courvoiturage.book.entity.Groupe;
+import com.firstapp.courvoiturage.book.entity.MessageGroupe;
+import com.firstapp.courvoiturage.book.entity.TypeMessage;
+import com.firstapp.courvoiturage.book.entity.Utilisateur;
+import com.firstapp.courvoiturage.book.repository.GroupeRepository;
+import com.firstapp.courvoiturage.book.repository.MessageGroupeRepository;
+import com.firstapp.courvoiturage.book.repository.UtilisateurRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+@RequiredArgsConstructor
+public class MessageGroupeService {
+
+    private final MessageGroupeRepository messageGroupeRepository;
+    private final GroupeRepository groupeRepository;
+    private final UtilisateurRepository utilisateurRepository;
+    private final AudioStorageService audioStorageService;
+
+    @Transactional
+    public MessageGroupeDto envoyerMessage(MessageGroupeCreateDto dto) {
+        Groupe groupe = groupeRepository.findById(dto.getGroupeId())
+                .orElseThrow(() -> new RuntimeException("Groupe introuvable."));
+
+        Utilisateur auteur = utilisateurRepository.findById(dto.getAuteurId())
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        // Sécurité : seul un membre (ou l'admin) du groupe peut écrire dedans
+        boolean estMembre = groupe.getMembres().stream().anyMatch(m -> m.getId().equals(auteur.getId()));
+        boolean estAdmin = groupe.getAdmin().getId().equals(auteur.getId());
+        if (!estMembre && !estAdmin) {
+            throw new RuntimeException("Vous ne faites pas partie de ce groupe.");
+        }
+
+        MessageGroupe message = new MessageGroupe();
+        message.setGroupe(groupe);
+        message.setAuteur(auteur);
+        message.setContenu(dto.getContenu());
+        message.setDateEnvoi(LocalDateTime.now());
+
+        MessageGroupe saved = messageGroupeRepository.save(message);
+        return toDto(saved);
+    }
+
+    public List<MessageGroupeDto> getMessagesDuGroupe(Long groupeId) {
+        return messageGroupeRepository.findByGroupeIdOrderByDateEnvoiAsc(groupeId).stream()
+                .map(this::toDto)
+                .toList();
+    }
+    private MessageGroupeDto toDto(MessageGroupe m) {
+        return new MessageGroupeDto(
+                m.getId(),
+                m.getContenu(),
+                m.getDateEnvoi(),
+                m.getAuteur().getId(),
+                m.getAuteur().getNom(),
+                m.getAuteur().getPrenom(),
+                m.getAuteur().getPhotoUrl(),
+                m.getTypeMessage(),
+                m.getAudioUrl(),
+                m.getDureeAudio()
+        );
+    }
+
+
+    @Transactional
+    public MessageGroupeDto envoyerMessageVocal(Long groupeId, Long auteurId, MultipartFile audio, Integer dureeAudio) {
+        Groupe groupe = groupeRepository.findById(groupeId)
+                .orElseThrow(() -> new RuntimeException("Groupe introuvable."));
+
+        Utilisateur auteur = utilisateurRepository.findById(auteurId)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        boolean estMembre = groupe.getMembres().stream().anyMatch(m -> m.getId().equals(auteur.getId()));
+        boolean estAdmin = groupe.getAdmin().getId().equals(auteur.getId());
+        if (!estMembre && !estAdmin) {
+            throw new RuntimeException("Vous ne faites pas partie de ce groupe.");
+        }
+
+        String urlAudio = audioStorageService.enregistrerFichierAudio(audio);
+
+        MessageGroupe message = new MessageGroupe();
+        message.setGroupe(groupe);
+        message.setAuteur(auteur);
+        message.setTypeMessage(TypeMessage.VOCAL);
+        message.setAudioUrl(urlAudio);
+        message.setDureeAudio(dureeAudio);
+        message.setContenu("🎤 Message vocal");
+        message.setDateEnvoi(LocalDateTime.now());
+
+        MessageGroupe saved = messageGroupeRepository.save(message);
+        return toDto(saved);
+    }
+}

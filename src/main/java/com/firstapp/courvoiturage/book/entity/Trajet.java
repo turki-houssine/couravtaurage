@@ -1,0 +1,49 @@
+package com.firstapp.courvoiturage.book.entity;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.*;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+@Entity
+@Data
+public class Trajet {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String villeDepart;
+    private Double latDepart;   // 👈 AJOUTE
+    private Double lngDepart;   // 👈 AJOUTE
+
+    private String villeArrivee;
+    private Double latArrivee;  // 👈 AJOUTE
+    private Double lngArrivee;  // 👈 AJOUTE
+
+    private LocalDateTime dateDepart;
+    private LocalDateTime dateArrivee;
+    private BigDecimal prixParPlace;
+    private int placesDisponibles;
+    @Enumerated(EnumType.STRING)
+    private StatutTrajet statut;
+    private String description;
+    private boolean avisDemande = false;
+
+    @ManyToOne
+    @JoinColumn(name = "conducteur_id")
+    private Utilisateur conducteur;
+
+    @ManyToOne
+    @JoinColumn(name = "vehicule_id")
+    private Vehicule vehicule;
+
+    @OneToMany(mappedBy = "trajet", cascade = CascadeType.ALL, orphanRemoval = true)
+    @JsonIgnore
+    private List<Reservation> reservations;
+
+    @OneToMany(mappedBy = "trajet", cascade = CascadeType.ALL, orphanRemoval = true)
+    @JsonIgnore
+    private List<Avis> avis;
+}

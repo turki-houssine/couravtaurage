@@ -1,0 +1,571 @@
+package com.firstapp.courvoiturage.book.service;
+
+import com.firstapp.courvoiturage.book.DTO.TrajetAvecPrixDto;
+import com.firstapp.courvoiturage.book.DTO.TrajetCreateDto;
+import com.firstapp.courvoiturage.book.DTO.TrajetDto;
+import com.firstapp.courvoiturage.book.entity.*;
+import com.firstapp.courvoiturage.book.repository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.Set;
+
+@Service
+@RequiredArgsConstructor
+public class TrajetService {
+
+    private final UtilisateurRepository utilisateurRepository;
+    private final TrajetRepository trajetRepository;
+    private final VehiculeRepository vehiculeRepository;
+    private final NotificationRepository notificationRepository;
+    private final ReservationRepository reservationRepository;
+    private final AvisRepository avisRepository;
+    private final GroupeService groupeService;
+    private final GroupeRepository groupeRepository;
+    private final MessageGroupeRepository messageGroupeRepository;
+    private final AiLocationService aiLocationService;
+    private final GeocodingService geocodingService;
+    private static final double EARTH_RADIUS_KM = 6371.0;
+
+    private static final double FRACTION_MIN_FACTUREE = 0.10;
+
+    private static final double EPSILON_ORDRE = 0.02;
+    private static final double SEUIL_MAX_KM = 20.0;
+
+    private static final java.util.Set<String> MOTS_DECLENCHANT_IA = java.util.Set.of(
+            "près", "pres", "côté", "cote", "vers", "proche", "fac", "université", "universite",
+            "quartier", "zone", "region", "région", "plage", "gare", "station", "hopital", "hôpital",
+            "école", "ecole", "marché", "marche"
+    );
+
+    @Transactional
+    public Trajet createTrajet(TrajetCreateDto dto) {
+        Trajet trajet = new Trajet();
+        trajet.setVilleDepart(dto.getVilleDepart());
+        trajet.setLatDepart(dto.getLatDepart());
+        trajet.setLngDepart(dto.getLngDepart());
+        trajet.setVilleArrivee(dto.getVilleArrivee());
+        trajet.setLatArrivee(dto.getLatArrivee());
+        trajet.setLngArrivee(dto.getLngArrivee());
+        trajet.setDateDepart(dto.getDateDepart());
+        trajet.setDateArrivee(dto.getDateArrivee());
+        trajet.setPrixParPlace(dto.getPrixParPlace());
+        trajet.setPlacesDisponibles(dto.getPlacesDisponibles());
+        trajet.setDescription(dto.getDescription());
+        trajet.setStatut(dto.getStatut() != null ? dto.getStatut() : StatutTrajet.DISPONIBLE);
+
+        if (dto.getConducteurId() != null) {
+            Utilisateur conducteur = utilisateurRepository.findById(dto.getConducteurId())
+                    .orElseThrow(() -> new RuntimeException("Conducteur introuvable avec l'ID : " + dto.getConducteurId()));
+            trajet.setConducteur(conducteur);
+
+            conducteur.setNombreTrajets(conducteur.getNombreTrajets() + 1);
+            utilisateurRepository.save(conducteur);
+        }
+
+        if (dto.getVehiculeId() != null) {
+            Vehicule vehicule = vehiculeRepository.findById(dto.getVehiculeId())
+                    .orElseThrow(() -> new RuntimeException("Vehicule introuvable avec l'ID : " + dto.getVehiculeId()));
+            trajet.setVehicule(vehicule);
+        }
+
+        Trajet saved = trajetRepository.save(trajet);
+        actualiserStatutTrajet(saved);
+        groupeService.creerGroupePourTrajet(saved);
+        return saved;
+    }
+
+    public TrajetDto toDTO(Trajet t) {
+        Utilisateur conducteur = t.getConducteur();
+
+        return TrajetDto.builder()
+                .id(t.getId())
+                .villeDepart(t.getVilleDepart())
+                .latDepart(t.getLatDepart())
+                .lngDepart(t.getLngDepart())
+                .villeArrivee(t.getVilleArrivee())
+                .latArrivee(t.getLatArrivee())
+                .lngArrivee(t.getLngArrivee())
+                .dateDepart(t.getDateDepart())
+                .dateArrivee(t.getDateArrivee())
+                .vehiculeId(t.getVehicule() != null ? t.getVehicule().getId() : null)
+                .prixParPlace(t.getPrixParPlace())
+                .placesDisponibles(t.getPlacesDisponibles())
+                .statut(t.getStatut())
+                .conducteurId(conducteur != null ? conducteur.getId() : null)
+                .conducteurNom(conducteur != null ? conducteur.getNom() : null)
+                .conducteurPrenom(conducteur != null ? conducteur.getPrenom() : null)
+                .conducteurPhotoUrl(conducteur != null ? conducteur.getPhotoUrl() : null)
+                .noteMoyenneConducteur(conducteur != null && conducteur.getNoteMoyenneConducteur() != null
+                        ? conducteur.getNoteMoyenneConducteur() : 0.0)
+                .nombreAvisConducteur(conducteur != null && conducteur.getNombreAvisConducteur() != null
+                        ? conducteur.getNombreAvisConducteur() : 0)
+                .build();
+    }
+
+    public Trajet getTrajetById(Long id) {
+        Trajet trajet = trajetRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Trajet introuvable avec l'ID : " + id));
+        actualiserStatutTrajet(trajet);
+        return trajet;
+    }
+
+    public List<TrajetDto> getAllTrajetsDto(Long excludeConducteurId) {
+        actualiserTousLesStatuts();
+
+        List<Trajet> trajets;
+
+        if (excludeConducteurId != null) {
+            trajets = trajetRepository.findByConducteurIdNot(excludeConducteurId);
+        } else {
+            trajets = trajetRepository.findAll();
+        }
+
+        return trajets.stream()
+                .map(this::toDTO)
+                .toList();
+    }
+
+    @Transactional
+    public Trajet diminuerPlaces(Long id, int nombrePlacesReservees) {
+        Trajet trajet = getTrajetById(id);
+
+        if (trajet.getPlacesDisponibles() < nombrePlacesReservees) {
+            throw new RuntimeException("Pas assez de places disponibles pour ce trajet !");
+        }
+
+        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() - nombrePlacesReservees);
+        actualiserStatutTrajet(trajet);
+
+        return trajetRepository.save(trajet);
+    }
+
+    public List<Trajet> getTrajetsByConducteurId(Long conducteurId) {
+        List<Trajet> trajets = trajetRepository.findByConducteurId(conducteurId);
+        trajets.forEach(this::actualiserStatutTrajet);
+        return trajets;
+    }
+
+    @Transactional
+    public Trajet modifierTrajet(Long id, TrajetCreateDto dto) {
+        Trajet trajet = trajetRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Trajet introuvable."));
+
+        if (dto.getVilleDepart() != null) {
+            trajet.setVilleDepart(dto.getVilleDepart());
+        }
+        if (dto.getLatDepart() != null) {
+            trajet.setLatDepart(dto.getLatDepart());
+        }
+        if (dto.getLngDepart() != null) {
+            trajet.setLngDepart(dto.getLngDepart());
+        }
+        if (dto.getVilleArrivee() != null) {
+            trajet.setVilleArrivee(dto.getVilleArrivee());
+        }
+        if (dto.getLatArrivee() != null) {
+            trajet.setLatArrivee(dto.getLatArrivee());
+        }
+        if (dto.getLngArrivee() != null) {
+            trajet.setLngArrivee(dto.getLngArrivee());
+        }
+        if (dto.getDateDepart() != null) {
+            trajet.setDateDepart(dto.getDateDepart());
+        }
+        if (dto.getDateArrivee() != null) {
+            trajet.setDateArrivee(dto.getDateArrivee());
+        }
+        if (dto.getPrixParPlace() != null) {
+            trajet.setPrixParPlace(dto.getPrixParPlace());
+        }
+        if (dto.getDescription() != null) {
+            trajet.setDescription(dto.getDescription());
+        }
+        if (dto.getStatut() != null) {
+            trajet.setStatut(dto.getStatut());
+        }
+
+        trajet.setPlacesDisponibles(dto.getPlacesDisponibles());
+
+        if (dto.getStatut() == null) {
+            actualiserStatutTrajet(trajet);
+        }
+
+        return trajetRepository.save(trajet);
+    }
+
+    @Transactional
+    public void supprimerTrajet(Long id) {
+        if (!trajetRepository.existsById(id)) {
+            throw new RuntimeException("Trajet non trouvé avec l'id : " + id);
+        }
+
+        Groupe groupe = groupeRepository.findByTrajetId(id).orElse(null);
+        if (groupe != null) {
+            messageGroupeRepository.deleteByGroupeId(groupe.getId());
+        }
+
+        reservationRepository.deleteByTrajetId(id);
+        notificationRepository.deleteByTrajetId(id);
+        avisRepository.deleteByTrajetId(id);
+        groupeRepository.deleteByTrajetId(id);
+        trajetRepository.deleteById(id);
+    }
+
+    @Transactional
+    public void actualiserStatutTrajet(Trajet trajet) {
+        if (trajet.getStatut() == StatutTrajet.ANNULE) {
+            return;
+        }
+
+        StatutTrajet nouveauStatut;
+
+        if (trajet.getDateArrivee() != null && trajet.getDateArrivee().isBefore(LocalDateTime.now())) {
+            nouveauStatut = StatutTrajet.TERMINE;
+        } else if (trajet.getPlacesDisponibles() <= 0) {
+            nouveauStatut = StatutTrajet.COMPLET;
+        } else {
+            nouveauStatut = StatutTrajet.DISPONIBLE;
+        }
+
+        if (trajet.getStatut() != nouveauStatut) {
+            trajet.setStatut(nouveauStatut);
+            trajetRepository.save(trajet);
+        }
+    }
+
+    @Transactional
+    public void actualiserTousLesStatuts() {
+        List<Trajet> trajets = trajetRepository.findAll();
+        for (Trajet trajet : trajets) {
+            actualiserStatutTrajet(trajet);
+        }
+    }
+
+    @Transactional
+    public Trajet annulerTrajet(Long id) {
+        Trajet trajet = trajetRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Trajet introuvable avec l'ID : " + id));
+
+        trajet.setStatut(StatutTrajet.ANNULE);
+        return trajetRepository.save(trajet);
+    }
+
+    public TrajetDto getTrajetByIdDto(Long id) {
+        Trajet trajet = getTrajetById(id);
+        return toDTO(trajet);
+    }
+
+    public Map<String, Object> rechercherParLangageNaturelAvecDestination(
+            String texteDepart, String texteArrivee, double maxDeviationKm) {
+
+        double[] coordsDepart = resoudreLieuAvecFallback(texteDepart);
+        double[] coordsArrivee = resoudreLieuAvecFallback(texteArrivee);
+
+        List<TrajetAvecPrixDto> trajets = trouverTrajetsSurLeChemin(
+                coordsDepart[0], coordsDepart[1],
+                coordsArrivee[0], coordsArrivee[1],
+                maxDeviationKm
+        );
+
+        return Map.of(
+                "texteDepartOriginal", texteDepart,
+                "texteArriveeOriginal", texteArrivee,
+                "latDepart", coordsDepart[0],
+                "lngDepart", coordsDepart[1],
+                "latArrivee", coordsArrivee[0],
+                "lngArrivee", coordsArrivee[1],
+                "trajets", trajets
+        );
+    }
+
+    // 👇 AJOUT — recherche SANS IA : géocodage direct uniquement, jamais d'appel à Gemini
+    public Map<String, Object> rechercherSansIA(String texteDepart, String texteArrivee, double maxDeviationKm) {
+        double[] coordsDepart = resoudreLieuSansIA(texteDepart);
+        double[] coordsArrivee = resoudreLieuSansIA(texteArrivee);
+
+        List<TrajetAvecPrixDto> trajets = trouverTrajetsSurLeChemin(
+                coordsDepart[0], coordsDepart[1],
+                coordsArrivee[0], coordsArrivee[1],
+                maxDeviationKm
+        );
+
+        return Map.of(
+                "texteDepartOriginal", texteDepart,
+                "texteArriveeOriginal", texteArrivee,
+                "latDepart", coordsDepart[0],
+                "lngDepart", coordsDepart[1],
+                "latArrivee", coordsArrivee[0],
+                "lngArrivee", coordsArrivee[1],
+                "trajets", trajets
+        );
+    }
+
+    // 👇 AJOUT — recherche AVEC IA : force la normalisation par Gemini avant géocodage
+    public Map<String, Object> rechercherAvecIA(String texteDepart, String texteArrivee, double maxDeviationKm) {
+        double[] coordsDepart = resoudreLieuAvecIA(texteDepart);
+        double[] coordsArrivee = resoudreLieuAvecIA(texteArrivee);
+
+        List<TrajetAvecPrixDto> trajets = trouverTrajetsSurLeChemin(
+                coordsDepart[0], coordsDepart[1],
+                coordsArrivee[0], coordsArrivee[1],
+                maxDeviationKm
+        );
+
+        return Map.of(
+                "texteDepartOriginal", texteDepart,
+                "texteArriveeOriginal", texteArrivee,
+                "latDepart", coordsDepart[0],
+                "lngDepart", coordsDepart[1],
+                "latArrivee", coordsArrivee[0],
+                "lngArrivee", coordsArrivee[1],
+                "trajets", trajets
+        );
+    }
+
+    private double[] toXY(double lat, double lng, double latRef) {
+        double x = Math.toRadians(lng) * Math.cos(Math.toRadians(latRef)) * EARTH_RADIUS_KM;
+        double y = Math.toRadians(lat) * EARTH_RADIUS_KM;
+        return new double[]{x, y};
+    }
+
+    private double[] projeterPointSurTrajet(Trajet t, double latP, double lngP) {
+        double latRef = (t.getLatDepart() + t.getLatArrivee()) / 2.0;
+        double[] A = toXY(t.getLatDepart(), t.getLngDepart(), latRef);
+        double[] B = toXY(t.getLatArrivee(), t.getLngArrivee(), latRef);
+        double[] P = toXY(latP, lngP, latRef);
+
+        double ABx = B[0] - A[0], ABy = B[1] - A[1];
+        double APx = P[0] - A[0], APy = P[1] - A[1];
+
+        double abLenSq = ABx * ABx + ABy * ABy;
+        double tParam = (abLenSq == 0) ? 0 : (APx * ABx + APy * ABy) / abLenSq;
+
+        double tClamped = Math.max(-0.1, Math.min(1.1, tParam));
+
+        double projX = A[0] + tClamped * ABx;
+        double projY = A[1] + tClamped * ABy;
+        double dx = P[0] - projX, dy = P[1] - projY;
+
+        double distance = Math.sqrt(dx * dx + dy * dy);
+        return new double[]{tParam, distance};
+    }
+
+    private double distancePointVersTrajet(Trajet t, double latP, double lngP) {
+        return projeterPointSurTrajet(t, latP, lngP)[1];
+    }
+
+    private double distanceHaversineKm(double lat1, double lng1, double lat2, double lng2) {
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLng = Math.toRadians(lng2 - lng1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return EARTH_RADIUS_KM * c;
+    }
+
+    private boolean directionCoherente(Trajet t, double latDepart, double lngDepart,
+                                       double latArrivee, double lngArrivee) {
+        double latRef = (t.getLatDepart() + t.getLatArrivee()) / 2.0;
+
+        double[] trajetOrigine = toXY(t.getLatDepart(), t.getLngDepart(), latRef);
+        double[] trajetDest = toXY(t.getLatArrivee(), t.getLngArrivee(), latRef);
+        double tvx = trajetDest[0] - trajetOrigine[0];
+        double tvy = trajetDest[1] - trajetOrigine[1];
+
+        double[] rechercheDep = toXY(latDepart, lngDepart, latRef);
+        double[] rechercheArr = toXY(latArrivee, lngArrivee, latRef);
+        double rvx = rechercheArr[0] - rechercheDep[0];
+        double rvy = rechercheArr[1] - rechercheDep[1];
+
+        double normTrajet = Math.sqrt(tvx * tvx + tvy * tvy);
+        double normRecherche = Math.sqrt(rvx * rvx + rvy * rvy);
+        if (normTrajet == 0 || normRecherche == 0) return false;
+
+        double cosAngle = (tvx * rvx + tvy * rvy) / (normTrajet * normRecherche);
+        return cosAngle > 0.5;
+    }
+
+    public List<TrajetDto> trouverTrajetsSurLeChemin(double latPoint, double lngPoint, double maxDeviationKm) {
+        actualiserTousLesStatuts();
+
+        List<Trajet> disponibles = trajetRepository.findByStatut(StatutTrajet.DISPONIBLE);
+
+        return disponibles.stream()
+                .filter(t -> t.getLatDepart() != null && t.getLngDepart() != null
+                        && t.getLatArrivee() != null && t.getLngArrivee() != null)
+                .map(t -> new Object[]{t, distancePointVersTrajet(t, latPoint, lngPoint)})
+                .filter(arr -> (double) arr[1] <= maxDeviationKm)
+                .sorted((a, b) -> Double.compare((double) a[1], (double) b[1]))
+                .map(arr -> toDTO((Trajet) arr[0]))
+                .toList();
+    }
+
+    public List<TrajetAvecPrixDto> trouverTrajetsSurLeChemin(
+            double latDepart, double lngDepart,
+            double latArrivee, double lngArrivee,
+            double maxDeviationKm) {
+
+        actualiserTousLesStatuts();
+
+        List<Trajet> disponibles = trajetRepository.findByStatut(StatutTrajet.DISPONIBLE);
+
+        return disponibles.stream()
+                .filter(t -> t.getLatDepart() != null && t.getLngDepart() != null
+                        && t.getLatArrivee() != null && t.getLngArrivee() != null)
+                .filter(t -> directionCoherente(t, latDepart, lngDepart, latArrivee, lngArrivee))
+                .map(t -> {
+                    double[] projDepart = projeterPointSurTrajet(t, latDepart, lngDepart);
+                    double[] projArrivee = projeterPointSurTrajet(t, latArrivee, lngArrivee);
+
+                    double distanceTrajetKm = distanceHaversineKm(
+                            t.getLatDepart(), t.getLngDepart(),
+                            t.getLatArrivee(), t.getLngArrivee());
+
+                    double seuilAdapte = Math.min(
+                            SEUIL_MAX_KM,
+                            Math.max(maxDeviationKm, distanceTrajetKm * 0.15)
+                    );
+
+                    return new Object[]{t, projDepart, projArrivee, seuilAdapte};
+                })
+                .filter(arr -> {
+                    double[] pd = (double[]) arr[1];
+                    double[] pa = (double[]) arr[2];
+                    double seuil = (double) arr[3];
+                    return pd[1] <= seuil && pa[1] <= seuil && pd[0] < pa[0] + EPSILON_ORDRE;
+                })
+                .sorted((a, b) -> {
+                    double distA = ((double[]) a[1])[1] + ((double[]) a[2])[1];
+                    double distB = ((double[]) b[1])[1] + ((double[]) b[2])[1];
+                    return Double.compare(distA, distB);
+                })
+                .map(arr -> {
+                    Trajet t = (Trajet) arr[0];
+                    double tDepart = Math.max(0, Math.min(1, ((double[]) arr[1])[0]));
+                    double tArrivee = Math.max(0, Math.min(1, ((double[]) arr[2])[0]));
+
+                    double distanceTotaleKm = distanceHaversineKm(
+                            t.getLatDepart(), t.getLngDepart(),
+                            t.getLatArrivee(), t.getLngArrivee());
+
+                    double fraction = Math.max(FRACTION_MIN_FACTUREE,
+                            Math.min(1.0, tArrivee - tDepart));
+
+                    double distanceSegmentKm = fraction * distanceTotaleKm;
+
+                    BigDecimal prixEstime = t.getPrixParPlace()
+                            .multiply(BigDecimal.valueOf(fraction))
+                            .setScale(2, RoundingMode.HALF_UP);
+
+                    return new TrajetAvecPrixDto(
+                            toDTO(t),
+                            Math.round(distanceSegmentKm * 100.0) / 100.0,
+                            Math.round(distanceTotaleKm * 100.0) / 100.0,
+                            prixEstime
+                    );
+                })
+                .toList();
+    }
+
+    public BigDecimal calculerPrixSegment(Long trajetId,
+                                          double latDepartPassager, double lngDepartPassager,
+                                          double latArriveePassager, double lngArriveePassager) {
+        Trajet t = getTrajetById(trajetId);
+
+        double[] projDepart = projeterPointSurTrajet(t, latDepartPassager, lngDepartPassager);
+        double[] projArrivee = projeterPointSurTrajet(t, latArriveePassager, lngArriveePassager);
+
+        double tDepart = Math.max(0, Math.min(1, projDepart[0]));
+        double tArrivee = Math.max(0, Math.min(1, projArrivee[0]));
+
+        double fraction = Math.max(FRACTION_MIN_FACTUREE, Math.min(1.0, tArrivee - tDepart));
+
+        return t.getPrixParPlace()
+                .multiply(BigDecimal.valueOf(fraction))
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private boolean necessiteIA(String texte) {
+        if (texte == null) return false;
+        String texteLower = texte.toLowerCase().trim();
+
+        if (texteLower.split("\\s+").length > 3) {
+            return true;
+        }
+
+        for (String mot : MOTS_DECLENCHANT_IA) {
+            if (texteLower.contains(mot)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Résout un lieu en coordonnées, en n'utilisant l'IA qu'en dernier recours,
+     * et en retentant avec juste le nom de la ville si le lieu précis normalisé
+     * par l'IA n'est pas trouvé par Nominatim (ex: "ISET Charguia, Tunis, Tunisie"
+     * introuvable -> on retente avec "Tunis, Tunisie" seulement).
+     */
+    private double[] resoudreLieuAvecFallback(String texte) {
+        if (!necessiteIA(texte)) {
+            try {
+                return geocodingService.geocoder(texte + ", Tunisie");
+            } catch (RuntimeException e) {
+                // Échec du géocodage direct -> on retente avec l'IA en dernier recours
+            }
+        }
+
+        return resoudreLieuAvecIA(texte);
+    }
+
+    // 👇 AJOUT — résolution SANS IA : géocodage direct uniquement, jamais d'IA
+    private double[] resoudreLieuSansIA(String texte) {
+        return geocodingService.geocoder(texte + ", Tunisie");
+    }
+
+    // 👇 AJOUT — résolution AVEC IA : force la normalisation par Gemini avant géocodage
+    private double[] resoudreLieuAvecIA(String texte) {
+        String lieuNormalise = aiLocationService.interpreterLieu(texte);
+        if ("INCONNU".equalsIgnoreCase(lieuNormalise)) {
+            throw new RuntimeException("Je n'ai pas compris le lieu \"" + texte + "\", peux-tu préciser (ville, quartier) ?");
+        }
+
+        try {
+            return geocodingService.geocoder(lieuNormalise);
+        } catch (RuntimeException e) {
+            String villeSeule = extraireVilleDeSecours(lieuNormalise);
+            if (villeSeule != null && !villeSeule.isBlank()) {
+                try {
+                    return geocodingService.geocoder(villeSeule + ", Tunisie");
+                } catch (RuntimeException e2) {
+                    // tombe dans le throw ci-dessous
+                }
+            }
+            throw new RuntimeException("Je n'ai pas pu localiser \"" + lieuNormalise + "\" précisément. Essaie avec juste le nom de la ville.");
+        }
+    }
+
+    /**
+     * Extrait une ville "de secours" à partir d'un lieu normalisé précis
+     * (ex: "ISET Charguia, Tunis, Tunisie" -> "Tunis"), pour retenter un
+     * géocodage plus permissif si le lieu exact n'est pas trouvé.
+     */
+    private String extraireVilleDeSecours(String lieuNormalise) {
+        String[] parties = lieuNormalise.split(",");
+        if (parties.length >= 2) {
+            return parties[parties.length - 2].trim();
+        }
+        return null;
+    }
+}
