@@ -12,10 +12,11 @@ import java.sql.Connection;
 import java.util.List;
 
 /**
- * Les nouveaux types de message (IMAGE, VIDEO, APPEL) ne passent pas dans les tables existantes :
+ * 1) Les nouveaux types de message (IMAGE, VIDEO, APPEL) ne passent pas dans les tables existantes :
  *  - MySQL (local)       : Hibernate a créé type_message en ENUM('TEXTE','VOCAL')
  *  - PostgreSQL (Supabase): Hibernate a ajouté une contrainte CHECK (type_message in ('TEXTE','VOCAL'))
  * ddl-auto=update ne modifie pas ces colonnes, donc on le fait une fois au démarrage.
+ * 2) Crée les index utiles s'ils n'existent pas encore.
  * Sans danger si c'est déjà fait.
  */
 @Slf4j
@@ -61,6 +62,33 @@ public class MigrationSchemaMessages implements ApplicationRunner {
             } catch (Exception e) {
                 log.warn("Migration type_message sur {} ignorée : {}", table, e.getMessage());
             }
+        }
+
+        // Index : accélèrent les recherches les plus fréquentes (conversations, non lus, notifications, appels)
+        boolean postgres = produit.contains("postgres");
+        creerIndex(jdbc, postgres, "idx_message_conversation", "message", "expediteur_id, destinataire_id, id");
+        creerIndex(jdbc, postgres, "idx_message_destinataire_lu", "message", "destinataire_id, est_lu");
+        creerIndex(jdbc, postgres, "idx_message_groupe_groupe", "message_groupe", "groupe_id, date_envoi");
+        creerIndex(jdbc, postgres, "idx_notification_destinataire", "notification", "destinataire_id, date_creation");
+        creerIndex(jdbc, postgres, "idx_appel_destinataire_statut", "appel", "destinataire_id, statut");
+        creerIndex(jdbc, postgres, "idx_appel_appelant_statut", "appel", "appelant_id, statut");
+    }
+
+    private void creerIndex(JdbcTemplate jdbc, boolean postgres, String nom, String table, String colonnes) {
+        try {
+            if (postgres) {
+                jdbc.execute("CREATE INDEX IF NOT EXISTS " + nom + " ON " + table + " (" + colonnes + ")");
+            } else {
+                Integer existe = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM information_schema.STATISTICS " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
+                        Integer.class, table, nom);
+                if (existe != null && existe > 0) return;
+                jdbc.execute("CREATE INDEX " + nom + " ON " + table + " (" + colonnes + ")");
+            }
+            log.info("✅ Index {} prêt sur {}", nom, table);
+        } catch (Exception e) {
+            log.warn("Index {} ignoré : {}", nom, e.getMessage());
         }
     }
 }

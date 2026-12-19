@@ -12,11 +12,15 @@ import com.firstapp.courvoiturage.book.entity.Utilisateur;
 import com.firstapp.courvoiturage.book.repository.MessageRepository;
 import com.firstapp.courvoiturage.book.repository.UtilisateurRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +34,9 @@ public class MessageService {
     private final AudioStorageService audioStorageService;
     private final NotificationService notificationService; // 👈 nouveau
     private final CloudinaryService cloudinaryService;
+    private final TempsReelService tempsReel;
+
+    private static final int TAILLE_PAGE_MAX = 100;
 
     @Transactional
     public MessageDto envoyerMessage(MessageCreateDto dto) {
@@ -60,7 +67,7 @@ public class MessageService {
                 expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message : " + dto.getContenu()
         );
 
-        return toDto(saved);
+        return publier(toDto(saved));
     }
 
     // Historique complet d'une conversation entre 2 utilisateurs
@@ -73,37 +80,68 @@ public class MessageService {
         return messages.stream().map(this::toDto).toList();
     }
 
+    // Liste des conversations : 2 requêtes seulement (dernier message par conversation + non lus),
+    // au lieu de charger tous les messages puis 1 requête de comptage par conversation.
     public List<ConversationDto> getConversations(Long userId) {
-        List<Message> messages = messageRepository.findAllByUtilisateur(userId);
-
-        Map<Long, ConversationDto> conversations = new LinkedHashMap<>();
-
-        for (Message m : messages) {
-            boolean estExpediteur = m.getExpediteur().getId().equals(userId);
-            Utilisateur autre = estExpediteur ? m.getDestinataire() : m.getExpediteur();
-
-            conversations.computeIfAbsent(autre.getId(), id -> {
-                ConversationDto dto = new ConversationDto();
-                dto.setUtilisateurId(autre.getId());
-                dto.setNom(autre.getNom());
-                dto.setPrenom(autre.getPrenom());
-                dto.setPhotoUrl(autre.getPhotoUrl());
-                dto.setDernierMessage(m.getContenu());
-                dto.setDateDernierMessage(m.getDateEnvoi());
-                dto.setDernierMessageDeMoi(estExpediteur);
-                dto.setNombreNonLus(messageRepository.countByDestinataireIdAndExpediteurIdAndEstLuFalse(userId, autre.getId()));
-                return dto;
-            });
+        Map<Long, Long> nonLusParExpediteur = new HashMap<>();
+        for (Object[] ligne : messageRepository.compterNonLusParExpediteur(userId)) {
+            nonLusParExpediteur.put((Long) ligne[0], ((Number) ligne[1]).longValue());
         }
 
-        return conversations.values().stream().toList();
+        Map<Long, ConversationDto> conversations = new LinkedHashMap<>();
+        for (Message m : messageRepository.findDerniersMessagesParConversation(userId)) {
+            boolean estExpediteur = m.getExpediteur().getId().equals(userId);
+            Utilisateur autre = estExpediteur ? m.getDestinataire() : m.getExpediteur();
+            if (conversations.containsKey(autre.getId())) continue;
+
+            ConversationDto dto = new ConversationDto();
+            dto.setUtilisateurId(autre.getId());
+            dto.setNom(autre.getNom());
+            dto.setPrenom(autre.getPrenom());
+            dto.setPhotoUrl(autre.getPhotoUrl());
+            dto.setDernierMessage(m.getContenu());
+            dto.setDateDernierMessage(m.getDateEnvoi());
+            dto.setDernierMessageDeMoi(estExpediteur);
+            dto.setNombreNonLus(nonLusParExpediteur.getOrDefault(autre.getId(), 0L));
+            conversations.put(autre.getId(), dto);
+        }
+
+        return new ArrayList<>(conversations.values());
+    }
+
+    // Une "page" de conversation : les N derniers messages (ou ceux avant avantId), du plus ancien au plus récent
+    @Transactional
+    public List<MessageDto> getConversationPage(Long userId1, Long userId2, int taille, Long avantId) {
+        int n = Math.max(1, Math.min(taille, TAILLE_PAGE_MAX));
+        List<Message> messages = avantId == null
+                ? messageRepository.findConversationRecente(userId1, userId2, PageRequest.of(0, n))
+                : messageRepository.findConversationAvant(userId1, userId2, avantId, PageRequest.of(0, n));
+
+        if (avantId == null) {
+            messageRepository.marquerConversationCommeLue(userId1, userId2);
+        }
+
+        List<MessageDto> resultat = new ArrayList<>(messages.stream().map(this::toDto).toList());
+        Collections.reverse(resultat); // du plus ancien au plus récent, comme avant
+        return resultat;
+    }
+
+    @Transactional
+    public void marquerCommeLus(Long lecteurId, Long autreId) {
+        messageRepository.marquerConversationCommeLue(lecteurId, autreId);
+    }
+
+    /** Envoie le nouveau message en temps réel aux deux personnes (tous leurs onglets). */
+    private MessageDto publier(MessageDto dto) {
+        tempsReel.envoyerAPlusieurs(List.of(dto.getDestinataireId(), dto.getExpediteurId()), "message", dto);
+        return dto;
     }
 
     public long getTotalNonLus(Long userId) {
         return messageRepository.countByDestinataireIdAndEstLuFalse(userId);
     }
 
-    private MessageDto toDto(Message m) {
+    public MessageDto toDto(Message m) {
         return new MessageDto(
                 m.getId(),
                 m.getContenu(),
@@ -134,7 +172,10 @@ public class MessageService {
         message.setContenu(dto.getContenu());
         Message saved = messageRepository.save(message);
 
-        return toDto(saved);
+        MessageDto resultat = toDto(saved);
+        tempsReel.envoyerAPlusieurs(List.of(resultat.getExpediteurId(), resultat.getDestinataireId()),
+                "message-modifie", resultat);
+        return resultat;
     }
 
     @Transactional
@@ -146,7 +187,12 @@ public class MessageService {
             throw new RuntimeException("Vous ne pouvez supprimer que vos propres messages.");
         }
 
+        Long expediteurId = message.getExpediteur().getId();
+        Long destinataireId = message.getDestinataire().getId();
         messageRepository.delete(message);
+
+        tempsReel.envoyerAPlusieurs(List.of(expediteurId, destinataireId), "message-supprime",
+                Map.of("id", messageId, "expediteurId", expediteurId, "destinataireId", destinataireId));
     }
 
     public List<ConversationDto> rechercherConversations(Long userId, String motCle) {
@@ -200,7 +246,7 @@ public class MessageService {
                 expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message vocal"
         );
 
-        return toDto(saved);
+        return publier(toDto(saved));
     }
 
     // ── PHOTOS / VIDÉOS (Cloudinary) ──
@@ -247,6 +293,6 @@ public class MessageService {
                         + (type == TypeMessage.IMAGE ? "une photo" : "une vidéo")
         );
 
-        return toDto(saved);
+        return publier(toDto(saved));
     }
 }

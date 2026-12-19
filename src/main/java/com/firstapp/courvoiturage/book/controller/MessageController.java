@@ -32,12 +32,26 @@ public class MessageController {
     }
 
     // Historique d'une conversation entre 2 utilisateurs (ouvre le chat)
+    // Sans "taille" : toute la conversation (ancien comportement).
+    // Avec "taille" (ex. 50) : seulement les derniers messages ; "avantId" pour charger les plus anciens.
     @GetMapping("/conversation/{userId1}/{userId2}")
     public List<MessageDto> getConversation(
             @PathVariable Long userId1,
-            @PathVariable Long userId2
+            @PathVariable Long userId2,
+            @RequestParam(required = false) Integer taille,
+            @RequestParam(required = false) Long avantId
     ) {
-        return messageService.getConversation(userId1, userId2);
+        if (taille == null) {
+            return messageService.getConversation(userId1, userId2);
+        }
+        return messageService.getConversationPage(userId1, userId2, taille, avantId);
+    }
+
+    // Marque comme lus les messages reçus de "autreId" (quand un message arrive en temps réel)
+    @PostMapping("/lus")
+    public ResponseEntity<?> marquerLus(@RequestParam Long lecteurId, @RequestParam Long autreId) {
+        messageService.marquerCommeLus(lecteurId, autreId);
+        return ResponseEntity.ok(Map.of("ok", true));
     }
 
     // Liste des conversations d'un utilisateur (inbox, comme Messenger)
@@ -82,4 +96,4 @@ public class MessageController {
             @RequestParam(required = false) String motCle) {
         return ResponseEntity.ok(messageService.rechercherConversations(userId, motCle));
     }
-}
+}

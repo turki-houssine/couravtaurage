@@ -1,6 +1,7 @@
 package com.firstapp.courvoiturage.book.repository;
 
 import com.firstapp.courvoiturage.book.entity.Message;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -23,6 +24,43 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
             "ORDER BY m.dateEnvoi DESC")
     List<Message> findAllByUtilisateur(@Param("userId") Long userId);
 
+    // ── Performance ──
+
+    // Les N messages les plus récents d'une conversation (du plus récent au plus ancien)
+    @Query("SELECT m FROM Message m JOIN FETCH m.expediteur JOIN FETCH m.destinataire " +
+            "WHERE (m.expediteur.id = :userId1 AND m.destinataire.id = :userId2) " +
+            "   OR (m.expediteur.id = :userId2 AND m.destinataire.id = :userId1) " +
+            "ORDER BY m.id DESC")
+    List<Message> findConversationRecente(@Param("userId1") Long userId1,
+                                          @Param("userId2") Long userId2,
+                                          Pageable page);
+
+    // Les N messages plus anciens que le message "avantId" (bouton « messages précédents »)
+    @Query("SELECT m FROM Message m JOIN FETCH m.expediteur JOIN FETCH m.destinataire " +
+            "WHERE ((m.expediteur.id = :userId1 AND m.destinataire.id = :userId2) " +
+            "    OR (m.expediteur.id = :userId2 AND m.destinataire.id = :userId1)) " +
+            "AND m.id < :avantId " +
+            "ORDER BY m.id DESC")
+    List<Message> findConversationAvant(@Param("userId1") Long userId1,
+                                        @Param("userId2") Long userId2,
+                                        @Param("avantId") Long avantId,
+                                        Pageable page);
+
+    // Le dernier message de chaque conversation, en UNE seule requête (au lieu de tout charger)
+    @Query("SELECT m FROM Message m JOIN FETCH m.expediteur JOIN FETCH m.destinataire " +
+            "WHERE m.id IN (" +
+            "  SELECT MAX(m2.id) FROM Message m2 " +
+            "  WHERE m2.expediteur.id = :userId OR m2.destinataire.id = :userId " +
+            "  GROUP BY CASE WHEN m2.expediteur.id = :userId THEN m2.destinataire.id ELSE m2.expediteur.id END" +
+            ") ORDER BY m.id DESC")
+    List<Message> findDerniersMessagesParConversation(@Param("userId") Long userId);
+
+    // Nombre de messages non lus par expéditeur, en UNE seule requête
+    @Query("SELECT m.expediteur.id, COUNT(m) FROM Message m " +
+            "WHERE m.destinataire.id = :userId AND m.estLu = false " +
+            "GROUP BY m.expediteur.id")
+    List<Object[]> compterNonLusParExpediteur(@Param("userId") Long userId);
+
     long countByDestinataireIdAndExpediteurIdAndEstLuFalse(Long destinataireId, Long expediteurId);
 
     long countByDestinataireIdAndEstLuFalse(Long destinataireId);
@@ -35,4 +73,4 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     List<Message> findByExpediteurId(Long expediteurId);
     List<Message> findByDestinataireId(Long destinataireId);
 
-}
+}

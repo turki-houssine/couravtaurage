@@ -36,6 +36,8 @@ public class AppelService {
     private final NotificationService notificationService;
     private final BlacklistService blacklistService;
     private final AgoraTokenService agoraTokenService;
+    private final TempsReelService tempsReel;
+    private final MessageService messageService;
 
     // ── 1. L'appelant lance l'appel ──
     @Transactional
@@ -74,7 +76,10 @@ public class AppelService {
         appel.setCanal("appel-" + UUID.randomUUID().toString().replace("-", "").substring(0, 20));
         appel.setDateCreation(LocalDateTime.now());
 
-        return versDto(appelRepository.save(appel), moi);
+        Appel enregistre = appelRepository.save(appel);
+        // Le destinataire est prévenu tout de suite (sonnerie sur toutes les pages)
+        tempsReel.envoyer(destinataire.getId(), "appel", versDto(enregistre, null));
+        return versDto(enregistre, moi);
     }
 
     // ── 2. Le destinataire vérifie s'il a un appel entrant ──
@@ -106,7 +111,9 @@ public class AppelService {
         }
         appel.setStatut(StatutAppel.EN_COURS);
         appel.setDateReponse(LocalDateTime.now());
-        return versDto(appelRepository.save(appel), moi);
+        Appel enregistre = appelRepository.save(appel);
+        tempsReel.envoyer(enregistre.getAppelant().getId(), "appel", versDto(enregistre, null));
+        return versDto(enregistre, moi);
     }
 
     // ── 5. Refuser ──
@@ -154,6 +161,8 @@ public class AppelService {
         appel.setDateFin(LocalDateTime.now());
         appelRepository.save(appel);
         ajouterTraceDansConversation(appel);
+        AppelDto fin = versDto(appel, null);
+        tempsReel.envoyerAPlusieurs(List.of(appel.getAppelant().getId(), appel.getDestinataire().getId()), "appel", fin);
     }
 
     /** Ajoute une ligne "📞 Appel vocal · 2:31" / "📵 Appel manqué" dans la conversation. */
@@ -189,7 +198,9 @@ public class AppelService {
         trace.setDureeAudio(duree);
         trace.setDateEnvoi(LocalDateTime.now());
         trace.setEstLu(!manque); // un appel manqué compte comme message non lu
-        messageRepository.save(trace);
+        Message traceEnregistree = messageRepository.save(trace);
+        tempsReel.envoyerAPlusieurs(List.of(appel.getAppelant().getId(), appel.getDestinataire().getId()),
+                "message", messageService.toDto(traceEnregistree));
 
         if (manque) {
             notificationService.creerNotification(

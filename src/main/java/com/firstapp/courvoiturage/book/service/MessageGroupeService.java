@@ -16,7 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -27,6 +29,7 @@ public class MessageGroupeService {
     private final UtilisateurRepository utilisateurRepository;
     private final AudioStorageService audioStorageService;
     private final CloudinaryService cloudinaryService;
+    private final TempsReelService tempsReel;
 
     @Transactional
     public MessageGroupeDto envoyerMessage(MessageGroupeCreateDto dto) {
@@ -50,7 +53,7 @@ public class MessageGroupeService {
         message.setDateEnvoi(LocalDateTime.now());
 
         MessageGroupe saved = messageGroupeRepository.save(message);
-        return toDto(saved);
+        return publier(groupe, toDto(saved));
     }
 
     public List<MessageGroupeDto> getMessagesDuGroupe(Long groupeId) {
@@ -101,7 +104,7 @@ public class MessageGroupeService {
         message.setDateEnvoi(LocalDateTime.now());
 
         MessageGroupe saved = messageGroupeRepository.save(message);
-        return toDto(saved);
+        return publier(groupe, toDto(saved));
     }
 
     // ── PHOTOS / VIDÉOS (Cloudinary) ──
@@ -141,6 +144,15 @@ public class MessageGroupeService {
         message.setDateEnvoi(LocalDateTime.now());
 
         MessageGroupe saved = messageGroupeRepository.save(message);
-        return toDto(saved);
+        return publier(groupe, toDto(saved));
+    }
+
+    /** Envoie le nouveau message du groupe en temps réel à tous les membres et à l'admin. */
+    private MessageGroupeDto publier(Groupe groupe, MessageGroupeDto dto) {
+        List<Long> ids = new ArrayList<>();
+        groupe.getMembres().forEach(m -> ids.add(m.getId()));
+        if (groupe.getAdmin() != null) ids.add(groupe.getAdmin().getId());
+        tempsReel.envoyerAPlusieurs(ids, "message-groupe", Map.of("groupeId", groupe.getId(), "message", dto));
+        return dto;
     }
 }

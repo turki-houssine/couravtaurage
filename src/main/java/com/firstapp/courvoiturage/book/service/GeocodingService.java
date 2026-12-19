@@ -7,6 +7,7 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -15,7 +16,21 @@ public class GeocodingService {
 
     private final RestTemplate restTemplate = new RestTemplate();
 
+    // Cache : un lieu déjà cherché est renvoyé tout de suite (7 jours, 2000 lieux max)
+    private final CacheMemoire<double[]> cache = new CacheMemoire<>(2000, Duration.ofDays(7));
+
     public double[] geocoder(String requete) {
+        String cle = CacheMemoire.cle(requete);
+        double[] enCache = cache.lire(cle);
+        if (enCache != null) {
+            return enCache.clone();
+        }
+        double[] resultat = geocoderSansCache(requete);
+        cache.ecrire(cle, resultat.clone());
+        return resultat;
+    }
+
+    private double[] geocoderSansCache(String requete) {
         URI uri = UriComponentsBuilder
                 .fromUriString("https://nominatim.openstreetmap.org/search")
                 .queryParam("q", requete)
@@ -109,4 +124,4 @@ public class GeocodingService {
 
         return importance + bonusTexte;
     }
-}
+}

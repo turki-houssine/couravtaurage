@@ -8,6 +8,7 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.Arrays;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -24,14 +25,9 @@ public class AiLocationService {
     @Value("#{'${gemini.api.keys:}'.split(',')}")
     private List<String> apiKeys;
 
-    // 👇 Modèle configurable (même modèle que Rafik par défaut : gemini.model).
-    // Avant : "gemini-3.5-flash" écrit en dur, différent de la config -> réponses très lentes.
-    @Value("${gemini.location-model:${gemini.model:gemini-3.6-flash}}")
-    private String modele;
-
-    private String baseUrl() {
-        return "https://generativelanguage.googleapis.com/v1beta/models/" + modele.trim() + ":generateContent";
-    }
+    // ⚠️ Vérifie que ce nom de modèle est bien valide côté Google AI Studio / Vertex.
+    private static final String BASE_URL =
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent";
 
     private static final String SYSTEM_PROMPT_DOUBLE = """
     Tu es un assistant qui convertit deux descriptions en langage naturel de lieux en Tunisie
@@ -56,7 +52,26 @@ public class AiLocationService {
     ISET Kélibia, Tunisie
     """;
 
+    // Cache des réponses Gemini : même recherche = réponse immédiate, sans consommer le quota
+    private final CacheMemoire<String[]> cacheDouble = new CacheMemoire<>(1000, Duration.ofDays(7));
+    private final CacheMemoire<String> cacheSimple = new CacheMemoire<>(1000, Duration.ofDays(7));
+
     public String[] interpreterLieuxDepartArrivee(String texteDepart, String texteArrivee) {
+        String cle = CacheMemoire.cle(texteDepart, texteArrivee);
+        String[] enCache = cacheDouble.lire(cle);
+        if (enCache != null) {
+            System.out.println("⚡ Gemini (cache) : " + texteDepart + " -> " + texteArrivee);
+            return enCache.clone();
+        }
+        String[] resultat = interpreterLieuxDepartArriveeSansCache(texteDepart, texteArrivee);
+        // On ne garde pas les réponses "INCONNU" (peut-être un souci passager)
+        if (!"INCONNU".equalsIgnoreCase(resultat[0]) && !"INCONNU".equalsIgnoreCase(resultat[1])) {
+            cacheDouble.ecrire(cle, resultat.clone());
+        }
+        return resultat;
+    }
+
+    private String[] interpreterLieuxDepartArriveeSansCache(String texteDepart, String texteArrivee) {
         String texteCombine = "Départ: " + texteDepart + "\nArrivée: " + texteArrivee;
         String texte = appellerGeminiAvecFallbackDeCle(SYSTEM_PROMPT_DOUBLE, texteCombine, 2);
         return parserReponseDoubleLigne(texte.trim());
@@ -79,6 +94,17 @@ public class AiLocationService {
     }
 
     public String interpreterLieu(String texteLibre) {
+        String cle = CacheMemoire.cle(texteLibre);
+        String enCache = cacheSimple.lire(cle);
+        if (enCache != null) return enCache;
+        String resultat = interpreterLieuSansCache(texteLibre);
+        if (resultat != null && !resultat.isBlank() && !"INCONNU".equalsIgnoreCase(resultat)) {
+            cacheSimple.ecrire(cle, resultat);
+        }
+        return resultat;
+    }
+
+    private String interpreterLieuSansCache(String texteLibre) {
         // 👇 Utilise bien le prompt "simple" (1 seul lieu), pas SYSTEM_PROMPT_DOUBLE
         String texte = appellerGeminiAvecFallbackDeCle(SYSTEM_PROMPT_SIMPLE, texteLibre, 3);
         return texte.trim();
@@ -127,7 +153,7 @@ public class AiLocationService {
 
     @SuppressWarnings("unchecked")
     private String appellerGeminiAvecCle(String apiKey, String systemPrompt, String texteUtilisateur, int maxTentatives) {
-        String url = UriComponentsBuilder.fromUriString(baseUrl())
+        String url = UriComponentsBuilder.fromUriString(BASE_URL)
                 .queryParam("key", apiKey)
                 .toUriString();
 
@@ -139,9 +165,7 @@ public class AiLocationService {
                         Map.of("parts", List.of(Map.of("text", texteUtilisateur)))
                 ),
                 "generationConfig", Map.of(
-                        "thinkingConfig", Map.of("thinkingBudget", 0),
-                        "temperature", 0,
-                        "maxOutputTokens", 120
+                        "thinkingConfig", Map.of("thinkingBudget", 0)
                 )
         );
 
@@ -150,22 +174,16 @@ public class AiLocationService {
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
 
         for (int i = 1; i <= maxTentatives; i++) {
-            long debut = System.currentTimeMillis();
             try {
                 Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);
-                String texte = extraireTexteReponse(response);
-                System.out.println("⏱️ Gemini (" + modele + ") a répondu en " + (System.currentTimeMillis() - debut) + " ms : " + texte.replace("\n", " | "));
-                return texte;
+                return extraireTexteReponse(response);
 
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests e) {
                 // 👇 Remonté tel quel : c'est appellerGeminiAvecFallbackDeCle() qui décide
                 // de basculer sur la clé suivante, pas la peine de retenter ici.
                 throw e;
-            } catch (org.springframework.web.client.ResourceAccessException e) {
-                System.out.println("⏱️ Gemini n'a pas répondu après " + (System.currentTimeMillis() - debut) + " ms : " + e.getMessage());
-                throw new RuntimeException("La recherche intelligente met trop de temps à répondre. Réessaie, ou utilise la recherche classique.");
             } catch (org.springframework.web.client.HttpServerErrorException e) {
-                System.out.println("Gemini surchargé (tentative " + i + "/" + maxTentatives + ", " + (System.currentTimeMillis() - debut) + " ms), on réessaye...");
+                System.out.println("Gemini surchargé (tentative " + i + "/" + maxTentatives + "), on réessaye...");
                 if (i == maxTentatives) {
                     throw new RuntimeException("Gemini est temporairement indisponible, réessaie dans quelques instants.");
                 }
@@ -212,4 +230,4 @@ public class AiLocationService {
 
         return texte;
     }
-}
+}
