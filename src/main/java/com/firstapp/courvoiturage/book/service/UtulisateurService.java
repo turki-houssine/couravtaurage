@@ -35,6 +35,7 @@ public class UtulisateurService {
     private final MessageRepository messageRepository;
     private final DemandeAmiRepository demandeAmiRepository;
     private final NotificationService notificationService;
+    private final MotDePasseService motDePasseService;
 
     // 👇 AJOUTÉ — helper centralisé pour calculer nombrePassagers, utilisé partout où on renvoie un DTO
     private Integer calculerNombrePassagers(Long utilisateurId) {
@@ -55,6 +56,8 @@ public class UtulisateurService {
         }
 
         Utilisateur u = utulisateurmapper.toUtulisateur(dto);
+        // 🔒 Le mot de passe est enregistré chiffré (BCrypt), jamais en clair
+        u.setMotDePasse(motDePasseService.hacher(dto.getMotDePasse()));
 
         if (u.getDateInscription() == null) {
             u.setDateInscription(LocalDate.now());
@@ -73,10 +76,16 @@ public class UtulisateurService {
     }
 
     public boolean existe(String email, String password) throws Exception {
-        return utilisateurRepository.findByEmail(email)
-                .filter(u -> u.getMotDePasse().equals(password))
-                .map(u -> true)
-                .orElse(false);
+        Utilisateur u = utilisateurRepository.findByEmail(email).orElse(null);
+        if (u == null || !motDePasseService.correspond(password, u.getMotDePasse())) {
+            return false;
+        }
+        // Ancien compte avec mot de passe en clair : on le chiffre maintenant
+        if (!motDePasseService.estHache(u.getMotDePasse())) {
+            u.setMotDePasse(motDePasseService.hacher(password));
+            utilisateurRepository.save(u);
+        }
+        return true;
     }
 
     public Boolean delete(String email) throws Exception {
@@ -143,7 +152,7 @@ public class UtulisateurService {
         }
 
         if (dto.getMotDePasse() != null && !dto.getMotDePasse().isBlank()) {
-            u.setMotDePasse(dto.getMotDePasse());
+            u.setMotDePasse(motDePasseService.hacher(dto.getMotDePasse()));
         }
 
         utilisateurRepository.save(u);
@@ -263,7 +272,7 @@ public class UtulisateurService {
             throw new RuntimeException("Ce lien a expiré. Veuillez refaire une demande.");
         }
 
-        u.setMotDePasse(nouveauMotDePasse);
+        u.setMotDePasse(motDePasseService.hacher(nouveauMotDePasse));
         u.setResetPasswordToken(null);
         u.setResetPasswordExpiration(null);
 
@@ -426,4 +435,4 @@ public class UtulisateurService {
         utilisateurRepository.delete(u);
     }
 
-}
+}

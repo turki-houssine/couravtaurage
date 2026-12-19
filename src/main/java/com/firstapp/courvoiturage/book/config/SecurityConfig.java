@@ -47,16 +47,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/uploads/**").permitAll()
 
-                        // Routes publiques - Messages / Conversations
-                        // ⚠️ Le préfixe réel est /api/messages (voir MessageController)
-                        // "/**" est nécessaire pour couvrir les sous-segments (ex: /recherche)
-                        .requestMatchers("/api/messages/conversations/**").permitAll()
-                        .requestMatchers("/api/messages/conversation/**").permitAll()
+                        // 🔒 Messagerie : JWT obligatoire (plus aucune route publique).
+                        // Chaque contrôleur vérifie aussi que l'id demandé est bien celui de l'utilisateur connecté.
                         .requestMatchers("/api/audio/**").permitAll()
                         .requestMatchers("/api/cookies/**").permitAll()
                         .requestMatchers("/api/cgu/**").permitAll()
                         .requestMatchers("/api/assistant/**").authenticated()
-                        .requestMatchers("/api/messages/non-lus/**").permitAll()
 
                         // Routes publiques - Utilisateur
                         .requestMatchers(
@@ -73,6 +69,8 @@ public class SecurityConfig {
 
                         ).permitAll()
                         .requestMatchers("/api/stats/page-vue").permitAll()
+                        // Lien de suivi envoyé à un proche (sans compte)
+                        .requestMatchers(HttpMethod.GET, "/api/suivi/public/**").permitAll()
                         // 🆕 AJOUTÉ — Page Contact
                         // GET coordonnées = public (adresse/email/tel affichés sans être connecté)
                         .requestMatchers(HttpMethod.GET, "/api/contact/coordonnees").permitAll()

@@ -56,6 +56,18 @@ public class MessageGroupeService {
         return publier(groupe, toDto(saved));
     }
 
+    @Transactional(readOnly = true)
+    public List<MessageGroupeDto> getMessagesDuGroupePourMembre(Long groupeId, Long utilisateurId) {
+        Groupe groupe = groupeRepository.findById(groupeId)
+                .orElseThrow(() -> new RuntimeException("Groupe introuvable."));
+        boolean estMembre = groupe.getMembres().stream().anyMatch(m -> m.getId().equals(utilisateurId));
+        boolean estAdmin = groupe.getAdmin() != null && groupe.getAdmin().getId().equals(utilisateurId);
+        if (!estMembre && !estAdmin) {
+            throw new RuntimeException("Vous ne faites pas partie de ce groupe.");
+        }
+        return getMessagesDuGroupe(groupeId);
+    }
+
     public List<MessageGroupeDto> getMessagesDuGroupe(Long groupeId) {
         return messageGroupeRepository.findByGroupeIdOrderByDateEnvoiAsc(groupeId).stream()
                 .map(this::toDto)
