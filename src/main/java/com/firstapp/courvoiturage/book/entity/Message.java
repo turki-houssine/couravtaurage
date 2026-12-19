@@ -29,5 +29,9 @@ public class Message {
     private String audioUrl;      // chemin/URL du fichier audio (null si message texte)
 
     private Integer dureeAudio;
+
+    // URL Cloudinary de la photo ou de la vidéo (null pour les autres types)
+    @Column(length = 1000)
+    private String mediaUrl;
 }
 

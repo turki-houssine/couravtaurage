@@ -23,4 +23,5 @@ public class MessageGroupeDto {
     private TypeMessage typeMessage;
     private String audioUrl;
     private Integer dureeAudio;
-}
+    private String mediaUrl;
+}

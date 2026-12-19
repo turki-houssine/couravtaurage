@@ -1,5 +1,6 @@
 package com.firstapp.courvoiturage.book.service;
 
+import com.firstapp.courvoiturage.book.DTO.MediaMessageCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageGroupeCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageGroupeDto;
 import com.firstapp.courvoiturage.book.entity.Groupe;
@@ -25,6 +26,7 @@ public class MessageGroupeService {
     private final GroupeRepository groupeRepository;
     private final UtilisateurRepository utilisateurRepository;
     private final AudioStorageService audioStorageService;
+    private final CloudinaryService cloudinaryService;
 
     @Transactional
     public MessageGroupeDto envoyerMessage(MessageGroupeCreateDto dto) {
@@ -67,7 +69,8 @@ public class MessageGroupeService {
                 m.getAuteur().getPhotoUrl(),
                 m.getTypeMessage(),
                 m.getAudioUrl(),
-                m.getDureeAudio()
+                m.getDureeAudio(),
+                m.getMediaUrl()
         );
     }
 
@@ -95,6 +98,46 @@ public class MessageGroupeService {
         message.setAudioUrl(urlAudio);
         message.setDureeAudio(dureeAudio);
         message.setContenu("🎤 Message vocal");
+        message.setDateEnvoi(LocalDateTime.now());
+
+        MessageGroupe saved = messageGroupeRepository.save(message);
+        return toDto(saved);
+    }
+
+    // ── PHOTOS / VIDÉOS (Cloudinary) ──
+    @Transactional
+    public MessageGroupeDto envoyerMessageMedia(Long auteurId, MediaMessageCreateDto dto) {
+        if (dto.getGroupeId() == null) {
+            throw new RuntimeException("Groupe manquant.");
+        }
+        TypeMessage type = dto.getTypeMessage();
+        if (type != TypeMessage.IMAGE && type != TypeMessage.VIDEO) {
+            throw new RuntimeException("Type de média invalide (IMAGE ou VIDEO).");
+        }
+        cloudinaryService.verifierUrl(dto.getMediaUrl());
+
+        Groupe groupe = groupeRepository.findById(dto.getGroupeId())
+                .orElseThrow(() -> new RuntimeException("Groupe introuvable."));
+        Utilisateur auteur = utilisateurRepository.findById(auteurId)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        boolean estMembre = groupe.getMembres().stream().anyMatch(m -> m.getId().equals(auteur.getId()));
+        boolean estAdmin = groupe.getAdmin().getId().equals(auteur.getId());
+        if (!estMembre && !estAdmin) {
+            throw new RuntimeException("Vous ne faites pas partie de ce groupe.");
+        }
+
+        String libelle = type == TypeMessage.IMAGE ? "📷 Photo" : "🎬 Vidéo";
+        String legende = dto.getLegende() == null ? "" : dto.getLegende().trim();
+        if (legende.length() > 500) legende = legende.substring(0, 500);
+
+        MessageGroupe message = new MessageGroupe();
+        message.setGroupe(groupe);
+        message.setAuteur(auteur);
+        message.setTypeMessage(type);
+        message.setMediaUrl(dto.getMediaUrl());
+        message.setDureeAudio(dto.getDureeMedia());
+        message.setContenu(legende.isEmpty() ? libelle : legende);
         message.setDateEnvoi(LocalDateTime.now());
 
         MessageGroupe saved = messageGroupeRepository.save(message);

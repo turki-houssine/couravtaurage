@@ -33,10 +33,14 @@ public class MessageGroupe {
 
     private String audioUrl;
     private Integer dureeAudio;
+
+    // URL Cloudinary de la photo ou de la vidéo (null pour les autres types)
+    @Column(length = 1000)
+    private String mediaUrl;
     @PrePersist
     public void prePersist() {
         if (this.dateEnvoi == null) {
             this.dateEnvoi = LocalDateTime.now();
         }
     }
-}
+}

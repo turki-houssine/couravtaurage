@@ -1,6 +1,7 @@
 package com.firstapp.courvoiturage.book.service;
 
 import com.firstapp.courvoiturage.book.DTO.ConversationDto;
+import com.firstapp.courvoiturage.book.DTO.MediaMessageCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageDto;
 import com.firstapp.courvoiturage.book.DTO.MessageUpdateDto;
@@ -28,6 +29,7 @@ public class MessageService {
     private final UtilisateurRepository utilisateurRepository;
     private final AudioStorageService audioStorageService;
     private final NotificationService notificationService; // 👈 nouveau
+    private final CloudinaryService cloudinaryService;
 
     @Transactional
     public MessageDto envoyerMessage(MessageCreateDto dto) {
@@ -115,7 +117,8 @@ public class MessageService {
                 m.getDestinataire().getPrenom(),
                 m.getTypeMessage(),
                 m.getAudioUrl(),
-                m.getDureeAudio()
+                m.getDureeAudio(),
+                m.getMediaUrl()
         );
     }
 
@@ -195,6 +198,53 @@ public class MessageService {
                 null,
                 TypeNotification.NOUVEAU_MESSAGE,
                 expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message vocal"
+        );
+
+        return toDto(saved);
+    }
+
+    // ── PHOTOS / VIDÉOS (Cloudinary) ──
+    @Transactional
+    public MessageDto envoyerMessageMedia(Long expediteurId, MediaMessageCreateDto dto) {
+        if (dto.getDestinataireId() == null) {
+            throw new RuntimeException("Destinataire manquant.");
+        }
+        if (expediteurId.equals(dto.getDestinataireId())) {
+            throw new RuntimeException("Vous ne pouvez pas vous envoyer un message à vous-même.");
+        }
+        TypeMessage type = dto.getTypeMessage();
+        if (type != TypeMessage.IMAGE && type != TypeMessage.VIDEO) {
+            throw new RuntimeException("Type de média invalide (IMAGE ou VIDEO).");
+        }
+        cloudinaryService.verifierUrl(dto.getMediaUrl());
+
+        Utilisateur expediteur = utilisateurRepository.findById(expediteurId)
+                .orElseThrow(() -> new RuntimeException("Expéditeur introuvable."));
+        Utilisateur destinataire = utilisateurRepository.findById(dto.getDestinataireId())
+                .orElseThrow(() -> new RuntimeException("Destinataire introuvable."));
+
+        String libelle = type == TypeMessage.IMAGE ? "📷 Photo" : "🎬 Vidéo";
+        String legende = dto.getLegende() == null ? "" : dto.getLegende().trim();
+        if (legende.length() > 200) legende = legende.substring(0, 200);
+
+        Message message = new Message();
+        message.setExpediteur(expediteur);
+        message.setDestinataire(destinataire);
+        message.setTypeMessage(type);
+        message.setMediaUrl(dto.getMediaUrl());
+        message.setDureeAudio(dto.getDureeMedia());
+        message.setContenu(legende.isEmpty() ? libelle : legende);
+        message.setDateEnvoi(LocalDateTime.now());
+        message.setEstLu(false);
+
+        Message saved = messageRepository.save(message);
+
+        notificationService.creerNotification(
+                destinataire,
+                null,
+                TypeNotification.NOUVEAU_MESSAGE,
+                expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé "
+                        + (type == TypeMessage.IMAGE ? "une photo" : "une vidéo")
         );
 
         return toDto(saved);
