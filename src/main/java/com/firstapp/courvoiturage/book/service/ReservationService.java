@@ -39,6 +39,12 @@ private final GroupeService groupeService;
             throw new RuntimeException("Pas assez de places disponibles pour ce trajet !");
         }
 
+        // 👩 Trajet réservé aux femmes
+        if (Boolean.TRUE.equals(trajet.getFemmesUniquement())
+                && passager.getGenre() != com.firstapp.courvoiturage.book.entity.Genre.FEMME) {
+            throw new RuntimeException("Ce trajet est réservé aux femmes.");
+        }
+
         double latDepart = (latDepartPassager != null) ? latDepartPassager : trajet.getLatDepart();
         double lngDepart = (lngDepartPassager != null) ? lngDepartPassager : trajet.getLngDepart();
         double latArrivee = (latArriveePassager != null) ? latArriveePassager : trajet.getLatArrivee();
@@ -338,4 +344,4 @@ private final GroupeService groupeService;
 
         reservationRepository.delete(reservation);
     }
-}
+}

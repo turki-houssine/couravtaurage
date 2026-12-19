@@ -15,10 +15,14 @@ public class AvisDto {
     private Long id;
     private int note;
     private String commentaire;
+
+    private Integer notePonctualite;
+    private Integer noteConduite;
+    private Integer noteProprete;
     private LocalDateTime dateAvis;
     private Long auteurId;
     private String auteurNom;
     private String auteurPrenom;
     private Long destinataireId;
     private Long trajetId;
-}
+}

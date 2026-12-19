@@ -33,5 +33,14 @@ public class Message {
     // URL Cloudinary de la photo ou de la vidéo (null pour les autres types)
     @Column(length = 1000)
     private String mediaUrl;
+
+    // « Vu » : date à laquelle le destinataire a lu le message
+    private LocalDateTime dateLecture;
+
+    // Réponse à un message précis (copie de l'aperçu : rien ne casse si l'original est supprimé)
+    private Long reponseAId;
+    @Column(length = 200)
+    private String reponseApercu;
+    private String reponseAuteurPrenom;
 }
 

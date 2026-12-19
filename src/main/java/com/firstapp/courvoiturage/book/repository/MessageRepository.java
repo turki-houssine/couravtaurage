@@ -65,10 +65,13 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
 
     long countByDestinataireIdAndEstLuFalse(Long destinataireId);
 
+    // Renvoie le nombre de messages passés en « lu » (0 = rien de nouveau)
     @Modifying
-    @Query("UPDATE Message m SET m.estLu = true " +
+    @Query("UPDATE Message m SET m.estLu = true, m.dateLecture = :date " +
             "WHERE m.destinataire.id = :destinataireId AND m.expediteur.id = :expediteurId AND m.estLu = false")
-    void marquerConversationCommeLue(@Param("destinataireId") Long destinataireId, @Param("expediteurId") Long expediteurId);
+    int marquerConversationCommeLue(@Param("destinataireId") Long destinataireId,
+                                    @Param("expediteurId") Long expediteurId,
+                                    @Param("date") java.time.LocalDateTime date);
     void deleteByExpediteurIdOrDestinataireId(Long expediteurId, Long destinataireId);
     List<Message> findByExpediteurId(Long expediteurId);
     List<Message> findByDestinataireId(Long destinataireId);

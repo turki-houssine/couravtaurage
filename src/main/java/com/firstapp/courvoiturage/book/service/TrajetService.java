@@ -32,6 +32,7 @@ public class TrajetService {
     private final MessageGroupeRepository messageGroupeRepository;
     private final AiLocationService aiLocationService;
     private final GeocodingService geocodingService;
+    private final AlerteTrajetService alerteTrajetService;
     private static final double EARTH_RADIUS_KM = 6371.0;
 
     private static final double FRACTION_MIN_FACTUREE = 0.10;
@@ -45,17 +46,58 @@ public class TrajetService {
             "école", "ecole", "marché", "marche"
     );
 
+    /** Nombre maximum de trajets créés d'un coup pour un trajet régulier. */
+    private static final int MAX_TRAJETS_SERIE = 30;
+
     @Transactional
     public Trajet createTrajet(TrajetCreateDto dto) {
+        // 👩 Seule une conductrice peut proposer un trajet « femmes uniquement »
+        if (Boolean.TRUE.equals(dto.getFemmesUniquement())) {
+            Utilisateur conductrice = dto.getConducteurId() == null ? null
+                    : utilisateurRepository.findById(dto.getConducteurId()).orElse(null);
+            if (conductrice == null || conductrice.getGenre() != com.firstapp.courvoiturage.book.entity.Genre.FEMME) {
+                throw new RuntimeException("L'option « femmes uniquement » est réservée aux conductrices "
+                        + "(indiquez « Femme » dans votre profil).");
+            }
+        }
+
+        java.util.List<Integer> jours = dto.getRepetitionJours() == null ? java.util.List.of()
+                : dto.getRepetitionJours().stream().filter(j -> j != null && j >= 1 && j <= 7).distinct().toList();
+        int semaines = dto.getRepetitionSemaines() == null ? 0 : Math.max(0, Math.min(dto.getRepetitionSemaines(), 12));
+
+        if (jours.isEmpty() || semaines == 0 || dto.getDateDepart() == null) {
+            return creerUnTrajet(dto, null, java.time.Duration.ZERO);
+        }
+
+        // 🔁 Trajet régulier : on crée chaque occurrence (même heure) sur les jours choisis
+        String serieId = java.util.UUID.randomUUID().toString();
+        java.time.LocalDate premierJour = dto.getDateDepart().toLocalDate();
+        java.time.LocalDate dernierJour = premierJour.plusWeeks(semaines).minusDays(1);
+        Trajet premier = null;
+        int crees = 0;
+        for (java.time.LocalDate d = premierJour; !d.isAfter(dernierJour) && crees < MAX_TRAJETS_SERIE; d = d.plusDays(1)) {
+            boolean estLePremier = d.equals(premierJour);
+            if (!estLePremier && !jours.contains(d.getDayOfWeek().getValue())) continue;
+            java.time.Duration decalage = java.time.Duration.ofDays(java.time.temporal.ChronoUnit.DAYS.between(premierJour, d));
+            Trajet t = creerUnTrajet(dto, serieId, decalage);
+            if (premier == null) premier = t;
+            crees++;
+        }
+        return premier;
+    }
+
+    private Trajet creerUnTrajet(TrajetCreateDto dto, String serieId, java.time.Duration decalage) {
         Trajet trajet = new Trajet();
+        trajet.setFemmesUniquement(Boolean.TRUE.equals(dto.getFemmesUniquement()));
+        trajet.setSerieId(serieId);
         trajet.setVilleDepart(dto.getVilleDepart());
         trajet.setLatDepart(dto.getLatDepart());
         trajet.setLngDepart(dto.getLngDepart());
         trajet.setVilleArrivee(dto.getVilleArrivee());
         trajet.setLatArrivee(dto.getLatArrivee());
         trajet.setLngArrivee(dto.getLngArrivee());
-        trajet.setDateDepart(dto.getDateDepart());
-        trajet.setDateArrivee(dto.getDateArrivee());
+        trajet.setDateDepart(dto.getDateDepart() != null ? dto.getDateDepart().plus(decalage) : null);
+        trajet.setDateArrivee(dto.getDateArrivee() != null ? dto.getDateArrivee().plus(decalage) : null);
         trajet.setPrixParPlace(dto.getPrixParPlace());
         trajet.setPlacesDisponibles(dto.getPlacesDisponibles());
         trajet.setDescription(dto.getDescription());
@@ -79,6 +121,8 @@ public class TrajetService {
         Trajet saved = trajetRepository.save(trajet);
         actualiserStatutTrajet(saved);
         groupeService.creerGroupePourTrajet(saved);
+        // 🔔 Prévenir les utilisateurs qui ont une alerte pour ce trajet
+        alerteTrajetService.notifierCorrespondances(saved);
         return saved;
     }
 
@@ -107,7 +151,26 @@ public class TrajetService {
                         ? conducteur.getNoteMoyenneConducteur() : 0.0)
                 .nombreAvisConducteur(conducteur != null && conducteur.getNombreAvisConducteur() != null
                         ? conducteur.getNombreAvisConducteur() : 0)
+                .femmesUniquement(Boolean.TRUE.equals(t.getFemmesUniquement()))
+                .serieId(t.getSerieId())
+                .conducteurVerifie(conducteur != null && conducteur.isEstVerifie())
+                .conducteurNombreTrajets(conducteur != null ? conducteur.getNombreTrajets() : 0)
+                .badgesConducteur(badges(conducteur))
                 .build();
+    }
+
+    /** 🤝 Badges de confiance affichés à côté du conducteur. */
+    public static List<String> badges(Utilisateur u) {
+        List<String> b = new java.util.ArrayList<>();
+        if (u == null) return b;
+        if (u.isEstVerifie()) b.add("EMAIL_VERIFIE");
+        if (u.getTelephone() != null && !u.getTelephone().isBlank()) b.add("TELEPHONE");
+        if (u.getPhotoUrl() != null && !u.getPhotoUrl().isBlank()) b.add("PHOTO");
+        int avis = u.getNombreAvisConducteur() != null ? u.getNombreAvisConducteur() : 0;
+        double note = u.getNoteMoyenneConducteur() != null ? u.getNoteMoyenneConducteur() : 0;
+        if (avis >= 3 && note >= 4.5) b.add("CONDUCTEUR_FIABLE");
+        if (u.getNombreTrajets() >= 10) b.add("EXPERIMENTE");
+        return b;
     }
 
     public Trajet getTrajetById(Long id) {
@@ -652,4 +715,4 @@ public class TrajetService {
         }
         return null;
     }
-}
+}

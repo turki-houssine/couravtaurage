@@ -25,4 +25,8 @@ public class AvisCreateDto {
     private int note;
 
     private String commentaire;
-}
+
+    private Integer notePonctualite;
+    private Integer noteConduite;
+    private Integer noteProprete;
+}

@@ -21,5 +21,12 @@ public class TrajetCreateDto {
     private String description;
     private Long conducteurId;
     private Long vehiculeId;
+
+    // 👩 Réservé aux femmes
+    private Boolean femmesUniquement;
+
+    // 🔁 Trajet régulier : jours de la semaine (1 = lundi … 7 = dimanche) et nombre de semaines
+    private java.util.List<Integer> repetitionJours;
+    private Integer repetitionSemaines;
     
-}
+}

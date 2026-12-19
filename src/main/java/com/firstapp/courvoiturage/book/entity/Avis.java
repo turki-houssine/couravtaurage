@@ -17,6 +17,11 @@ public class Avis {
 
     private String commentaire;
 
+    // ⭐ Avis détaillé (facultatif, de 1 à 5)
+    private Integer notePonctualite;
+    private Integer noteConduite;
+    private Integer noteProprete;
+
     private LocalDateTime dateAvis;
 
     @ManyToOne
@@ -32,4 +37,4 @@ public class Avis {
     private Trajet trajet;
 
     // optionnel — pour savoir dans quel contexte l'avis a été donné
-}
+}

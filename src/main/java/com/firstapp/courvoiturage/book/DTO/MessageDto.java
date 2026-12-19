@@ -6,6 +6,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Data
 @NoArgsConstructor
@@ -26,4 +28,10 @@ public class MessageDto {
     private String audioUrl;
     private Integer dureeAudio;
     private String mediaUrl;
+
+    private LocalDateTime dateLecture;
+    private Long reponseAId;
+    private String reponseApercu;
+    private String reponseAuteurPrenom;
+    private List<ReactionDto> reactions = new ArrayList<>();
 }

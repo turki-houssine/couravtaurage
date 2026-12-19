@@ -31,6 +31,13 @@ public class Trajet {
     private String description;
     private boolean avisDemande = false;
 
+    // 👩 Trajet réservé aux femmes (proposé par une conductrice)
+    private Boolean femmesUniquement = false;
+
+    // 🔁 Trajets réguliers : même identifiant pour tous les trajets d'une série
+    @Column(length = 40)
+    private String serieId;
+
     @ManyToOne
     @JoinColumn(name = "conducteur_id")
     private Utilisateur conducteur;
@@ -46,4 +53,4 @@ public class Trajet {
     @OneToMany(mappedBy = "trajet", cascade = CascadeType.ALL, orphanRemoval = true)
     @JsonIgnore
     private List<Avis> avis;
-}
+}

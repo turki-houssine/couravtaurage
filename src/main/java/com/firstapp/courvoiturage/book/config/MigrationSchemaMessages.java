@@ -64,6 +64,29 @@ public class MigrationSchemaMessages implements ApplicationRunner {
             }
         }
 
+        // Nouveau type de notification (ALERTE_TRAJET) : même problème sur notification.type
+        try {
+            if (produit.contains("postgres")) {
+                for (String nom : jdbc.queryForList(
+                        "SELECT conname FROM pg_constraint WHERE conrelid = to_regclass('notification') " +
+                                "AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%NOUVEAU_MESSAGE%'", String.class)) {
+                    jdbc.execute("ALTER TABLE notification DROP CONSTRAINT IF EXISTS \"" + nom + "\"");
+                    log.info("✅ Contrainte {} supprimée sur notification", nom);
+                }
+            } else if (produit.contains("mysql") || produit.contains("mariadb")) {
+                String typeColonne = jdbc.queryForObject(
+                        "SELECT COLUMN_TYPE FROM information_schema.COLUMNS " +
+                                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification' AND COLUMN_NAME = 'type'",
+                        String.class);
+                if (typeColonne != null && typeColonne.toLowerCase().startsWith("enum")) {
+                    jdbc.execute("ALTER TABLE notification MODIFY COLUMN type VARCHAR(50)");
+                    log.info("✅ Colonne notification.type passée en VARCHAR(50)");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Migration notification.type ignorée : {}", e.getMessage());
+        }
+
         // Index : accélèrent les recherches les plus fréquentes (conversations, non lus, notifications, appels)
         boolean postgres = produit.contains("postgres");
         creerIndex(jdbc, postgres, "idx_message_conversation", "message", "expediteur_id, destinataire_id, id");

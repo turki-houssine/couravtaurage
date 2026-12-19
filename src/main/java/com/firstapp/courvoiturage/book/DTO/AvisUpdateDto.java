@@ -15,4 +15,9 @@ public class AvisUpdateDto {
     private Integer note;
 
     @NotBlank
-    private String commentaire;}
+    private String commentaire;
+
+    private Integer notePonctualite;
+    private Integer noteConduite;
+    private Integer noteProprete;
+}

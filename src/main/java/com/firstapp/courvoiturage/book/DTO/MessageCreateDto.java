@@ -19,4 +19,7 @@ public class MessageCreateDto {
 
     @NotBlank(message = "Le message ne peut pas être vide")
     private String contenu;
-}
+
+    // Facultatif : id du message auquel on répond
+    private Long reponseAId;
+}

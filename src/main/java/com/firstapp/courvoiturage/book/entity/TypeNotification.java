@@ -10,7 +10,8 @@ public enum TypeNotification {
     AVIS_A_DONNER,
     NOUVEL_AVIS_RECU,
     COMPTE_VERIFIE,
-    NOUVEAU_MESSAGE// 👈 nouveau
+    NOUVEAU_MESSAGE, // 👈 nouveau
+    ALERTE_TRAJET    // « Préviens-moi si quelqu'un propose ce trajet »
 
     // tu pourras en ajouter d'autres plus tard (DEMANDE_AMI_RECUE, etc.)
-}
+}

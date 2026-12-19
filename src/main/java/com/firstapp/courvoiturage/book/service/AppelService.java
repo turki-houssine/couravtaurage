@@ -38,6 +38,7 @@ public class AppelService {
     private final AgoraTokenService agoraTokenService;
     private final TempsReelService tempsReel;
     private final MessageService messageService;
+    private final WebPushService webPushService;
 
     // ── 1. L'appelant lance l'appel ──
     @Transactional
@@ -79,6 +80,10 @@ public class AppelService {
         Appel enregistre = appelRepository.save(appel);
         // Le destinataire est prévenu tout de suite (sonnerie sur toutes les pages)
         tempsReel.envoyer(destinataire.getId(), "appel", versDto(enregistre, null));
+        webPushService.envoyerSiHorsLigne(destinataire.getId(),
+                enregistre.getType() == TypeAppel.VIDEO ? "🎥 Appel vidéo entrant" : "📞 Appel entrant",
+                moi.getPrenom() + " " + moi.getNom() + " vous appelle. Ouvrez Courvoiturage pour répondre.",
+                "/messanger");
         return versDto(enregistre, moi);
     }
 

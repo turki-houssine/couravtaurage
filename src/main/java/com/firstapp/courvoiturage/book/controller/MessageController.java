@@ -60,6 +60,24 @@ public class MessageController {
         return messageService.getConversationPage(userId1, userId2, taille, avantId);
     }
 
+    // Réagir à un message (même emoji une 2e fois = retirer la réaction)
+    @PostMapping("/{messageId}/reaction")
+    public ResponseEntity<?> reagir(@PathVariable Long messageId, @RequestParam String emoji) {
+        Long moi = utilisateurCourant.get().getId();
+        try {
+            return ResponseEntity.ok(messageService.reagir(moi, messageId, emoji));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // « En train d'écrire… » (envoyé par le navigateur toutes les ~3 s pendant la saisie)
+    @PostMapping("/ecriture")
+    public ResponseEntity<?> ecriture(@RequestParam Long destinataireId) {
+        messageService.signalerEcriture(utilisateurCourant.get().getId(), destinataireId);
+        return ResponseEntity.noContent().build();
+    }
+
     // Marque comme lus les messages reçus de "autreId" (quand un message arrive en temps réel)
     @PostMapping("/lus")
     public ResponseEntity<?> marquerLus(@RequestParam Long lecteurId, @RequestParam Long autreId) {

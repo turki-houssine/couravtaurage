@@ -29,6 +29,12 @@ public class AvisController {
         }
     }
 
+    // ⭐ Moyennes ponctualité / conduite / propreté d'un conducteur
+    @GetMapping("/criteres/{conducteurId}")
+    public java.util.Map<String, Object> criteres(@PathVariable Long conducteurId) {
+        return avisService.getCriteresConducteur(conducteurId);
+    }
+
     @GetMapping("/utilisateur/{id}")
     public List<AvisDto> getAvisRecus(@PathVariable Long id) {
         return avisService.getAvisRecus(id);
@@ -45,4 +51,4 @@ public class AvisController {
     public List<AvisTrajetDto> avisDuTrajet(@PathVariable Long trajetId) {
         return avisService.getAvisPassagersDuTrajet(trajetId);
     }
-}
+}

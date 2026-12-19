@@ -71,6 +71,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/stats/page-vue").permitAll()
                         // Lien de suivi envoyé à un proche (sans compte)
                         .requestMatchers(HttpMethod.GET, "/api/suivi/public/**").permitAll()
+                        // Clé publique des notifications push (le navigateur en a besoin pour s'abonner)
+                        .requestMatchers(HttpMethod.GET, "/api/push/cle-publique").permitAll()
                         // 🆕 AJOUTÉ — Page Contact
                         // GET coordonnées = public (adresse/email/tel affichés sans être connecté)
                         .requestMatchers(HttpMethod.GET, "/api/contact/coordonnees").permitAll()

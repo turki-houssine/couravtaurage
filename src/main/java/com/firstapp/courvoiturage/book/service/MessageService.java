@@ -5,6 +5,9 @@ import com.firstapp.courvoiturage.book.DTO.MediaMessageCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageCreateDto;
 import com.firstapp.courvoiturage.book.DTO.MessageDto;
 import com.firstapp.courvoiturage.book.DTO.MessageUpdateDto;
+import com.firstapp.courvoiturage.book.DTO.ReactionDto;
+import com.firstapp.courvoiturage.book.entity.ReactionMessage;
+import com.firstapp.courvoiturage.book.repository.ReactionMessageRepository;
 import com.firstapp.courvoiturage.book.entity.Message;
 import com.firstapp.courvoiturage.book.entity.TypeMessage;
 import com.firstapp.courvoiturage.book.entity.TypeNotification;
@@ -35,6 +38,10 @@ public class MessageService {
     private final NotificationService notificationService; // 👈 nouveau
     private final CloudinaryService cloudinaryService;
     private final TempsReelService tempsReel;
+    private final ReactionMessageRepository reactionRepository;
+
+    private static final java.util.Set<String> EMOJIS_AUTORISES =
+            java.util.Set.of("👍", "❤️", "😂", "😮", "😢", "🙏");
 
     private static final int TAILLE_PAGE_MAX = 100;
 
@@ -56,6 +63,7 @@ public class MessageService {
         message.setContenu(dto.getContenu());
         message.setDateEnvoi(LocalDateTime.now());
         message.setEstLu(false);
+        appliquerReponse(message, dto.getReponseAId());
 
         Message saved = messageRepository.save(message);
 
@@ -75,9 +83,9 @@ public class MessageService {
     public List<MessageDto> getConversation(Long userId1, Long userId2) {
         List<Message> messages = messageRepository.findConversation(userId1, userId2);
 
-        messageRepository.marquerConversationCommeLue(userId1, userId2);
+        marquerLusEtPrevenir(userId1, userId2);
 
-        return messages.stream().map(this::toDto).toList();
+        return avecReactions(messages);
     }
 
     // Liste des conversations : 2 requêtes seulement (dernier message par conversation + non lus),
@@ -118,17 +126,98 @@ public class MessageService {
                 : messageRepository.findConversationAvant(userId1, userId2, avantId, PageRequest.of(0, n));
 
         if (avantId == null) {
-            messageRepository.marquerConversationCommeLue(userId1, userId2);
+            marquerLusEtPrevenir(userId1, userId2);
         }
 
-        List<MessageDto> resultat = new ArrayList<>(messages.stream().map(this::toDto).toList());
+        List<MessageDto> resultat = new ArrayList<>(avecReactions(messages));
         Collections.reverse(resultat); // du plus ancien au plus récent, comme avant
         return resultat;
     }
 
     @Transactional
     public void marquerCommeLus(Long lecteurId, Long autreId) {
-        messageRepository.marquerConversationCommeLue(lecteurId, autreId);
+        marquerLusEtPrevenir(lecteurId, autreId);
+    }
+
+    /** Passe en « lu » les messages reçus de autreId et prévient l'expéditeur (affichage « Vu »). */
+    private void marquerLusEtPrevenir(Long lecteurId, Long autreId) {
+        LocalDateTime maintenant = LocalDateTime.now();
+        int nombre = messageRepository.marquerConversationCommeLue(lecteurId, autreId, maintenant);
+        if (nombre > 0) {
+            tempsReel.envoyer(autreId, "messages-lus", Map.of("lecteurId", lecteurId, "date", maintenant.toString()));
+        }
+    }
+
+    // ── RÉPONSE À UN MESSAGE ──
+    private void appliquerReponse(Message message, Long reponseAId) {
+        if (reponseAId == null) return;
+        messageRepository.findById(reponseAId).ifPresent(original -> {
+            Long a = message.getExpediteur().getId();
+            Long b = message.getDestinataire().getId();
+            boolean memeConversation =
+                    (original.getExpediteur().getId().equals(a) && original.getDestinataire().getId().equals(b))
+                            || (original.getExpediteur().getId().equals(b) && original.getDestinataire().getId().equals(a));
+            if (!memeConversation) return;
+            String apercu = original.getContenu() == null ? "" : original.getContenu();
+            if (apercu.length() > 120) apercu = apercu.substring(0, 117) + "…";
+            message.setReponseAId(original.getId());
+            message.setReponseApercu(apercu);
+            message.setReponseAuteurPrenom(original.getExpediteur().getPrenom());
+        });
+    }
+
+    // ── RÉACTIONS (👍 ❤️ 😂 …) ──
+    @Transactional
+    public List<ReactionDto> reagir(Long utilisateurId, Long messageId, String emoji) {
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new RuntimeException("Message introuvable."));
+        Long exp = message.getExpediteur().getId();
+        Long dest = message.getDestinataire().getId();
+        if (!utilisateurId.equals(exp) && !utilisateurId.equals(dest)) {
+            throw new RuntimeException("Message introuvable.");
+        }
+        if (emoji == null || !EMOJIS_AUTORISES.contains(emoji)) {
+            throw new RuntimeException("Réaction non autorisée.");
+        }
+
+        var existante = reactionRepository.findByMessageIdAndUtilisateurId(messageId, utilisateurId);
+        if (existante.isPresent() && existante.get().getEmoji().equals(emoji)) {
+            reactionRepository.delete(existante.get()); // même emoji = on retire la réaction
+        } else {
+            ReactionMessage r = existante.orElseGet(ReactionMessage::new);
+            r.setMessage(message);
+            r.setUtilisateur(utilisateurRepository.getReferenceById(utilisateurId));
+            r.setEmoji(emoji);
+            r.setDate(LocalDateTime.now());
+            reactionRepository.save(r);
+        }
+        reactionRepository.flush();
+
+        List<ReactionDto> reactions = reactionRepository.findByMessageIdOrderByIdAsc(messageId).stream()
+                .map(r -> new ReactionDto(r.getEmoji(), r.getUtilisateur().getId()))
+                .toList();
+        tempsReel.envoyerAPlusieurs(List.of(exp, dest), "reaction",
+                Map.of("messageId", messageId, "reactions", reactions));
+        return reactions;
+    }
+
+    // ── « EN TRAIN D'ÉCRIRE… » ──
+    public void signalerEcriture(Long expediteurId, Long destinataireId) {
+        if (destinataireId == null || destinataireId.equals(expediteurId)) return;
+        tempsReel.envoyer(destinataireId, "ecriture", Map.of("expediteurId", expediteurId));
+    }
+
+    /** Convertit une liste de messages en DTO, avec leurs réactions chargées en une seule requête. */
+    private List<MessageDto> avecReactions(List<Message> messages) {
+        List<MessageDto> dtos = messages.stream().map(this::toDto).toList();
+        if (dtos.isEmpty()) return dtos;
+        Map<Long, List<ReactionDto>> parMessage = new HashMap<>();
+        for (ReactionMessage r : reactionRepository.findByMessageIds(dtos.stream().map(MessageDto::getId).toList())) {
+            parMessage.computeIfAbsent(r.getMessage().getId(), k -> new ArrayList<>())
+                    .add(new ReactionDto(r.getEmoji(), r.getUtilisateur().getId()));
+        }
+        dtos.forEach(d -> d.setReactions(parMessage.getOrDefault(d.getId(), new ArrayList<>())));
+        return dtos;
     }
 
     /** Envoie le nouveau message en temps réel aux deux personnes (tous leurs onglets). */
@@ -142,22 +231,26 @@ public class MessageService {
     }
 
     public MessageDto toDto(Message m) {
-        return new MessageDto(
-                m.getId(),
-                m.getContenu(),
-                m.getDateEnvoi(),
-                m.isEstLu(),
-                m.getExpediteur().getId(),
-                m.getExpediteur().getNom(),
-                m.getExpediteur().getPrenom(),
-                m.getDestinataire().getId(),
-                m.getDestinataire().getNom(),
-                m.getDestinataire().getPrenom(),
-                m.getTypeMessage(),
-                m.getAudioUrl(),
-                m.getDureeAudio(),
-                m.getMediaUrl()
-        );
+        MessageDto d = new MessageDto();
+        d.setId(m.getId());
+        d.setContenu(m.getContenu());
+        d.setDateEnvoi(m.getDateEnvoi());
+        d.setEstLu(m.isEstLu());
+        d.setExpediteurId(m.getExpediteur().getId());
+        d.setExpediteurNom(m.getExpediteur().getNom());
+        d.setExpediteurPrenom(m.getExpediteur().getPrenom());
+        d.setDestinataireId(m.getDestinataire().getId());
+        d.setDestinataireNom(m.getDestinataire().getNom());
+        d.setDestinatairePrenom(m.getDestinataire().getPrenom());
+        d.setTypeMessage(m.getTypeMessage());
+        d.setAudioUrl(m.getAudioUrl());
+        d.setDureeAudio(m.getDureeAudio());
+        d.setMediaUrl(m.getMediaUrl());
+        d.setDateLecture(m.getDateLecture());
+        d.setReponseAId(m.getReponseAId());
+        d.setReponseApercu(m.getReponseApercu());
+        d.setReponseAuteurPrenom(m.getReponseAuteurPrenom());
+        return d;
     }
 
     @Transactional

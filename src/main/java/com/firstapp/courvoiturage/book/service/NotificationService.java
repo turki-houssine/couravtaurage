@@ -25,6 +25,7 @@ public class NotificationService {
     private final NotificationRepository notificationRepository;
     private final ReservationRepository reservationRepository;
     private final BlacklistService blacklistService;
+    private final WebPushService webPushService;
 
     public void creerNotification(Utilisateur destinataire, Trajet trajet, TypeNotification type, String message) {
         Notification notif = new Notification();
@@ -35,6 +36,12 @@ public class NotificationService {
         notif.setLu(false);
         notif.setDateCreation(LocalDateTime.now());
         notificationRepository.save(notif);
+
+        // 🔔 Notification push sur le téléphone (seulement si l'app n'est pas ouverte)
+        if (destinataire != null) {
+            String url = type == TypeNotification.NOUVEAU_MESSAGE ? "/messanger" : "/home";
+            webPushService.envoyerSiHorsLigne(destinataire.getId(), "Courvoiturage", message, url);
+        }
     }
 
     public List<Notification> getNotificationsByUtilisateur(Long utilisateurId) {
@@ -82,7 +89,10 @@ public class NotificationService {
         notif.setLu(false);
         notif.setDateCreation(LocalDateTime.now());
 
-        return notificationRepository.save(notif);
+        Notification enregistree = notificationRepository.save(notif);
+        // 🔔 Push sur le téléphone (si l'app n'est pas ouverte)
+        webPushService.envoyerSiHorsLigne(destinataire.getId(), "Courvoiturage", dto.getMessage(), "/home");
+        return enregistree;
     }
     public Notification confirmerNotification(Long notificationId) {
         Notification notif = notificationRepository.findById(notificationId)
@@ -192,4 +202,4 @@ public class NotificationService {
         }
     }
 
-}
+}

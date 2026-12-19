@@ -12,6 +12,9 @@ public class AvisMapper {
                 .id(avis.getId())
                 .note(avis.getNote())
                 .commentaire(avis.getCommentaire())
+                .notePonctualite(avis.getNotePonctualite())
+                .noteConduite(avis.getNoteConduite())
+                .noteProprete(avis.getNoteProprete())
                 .dateAvis(avis.getDateAvis())
                 .auteurId(avis.getAuteur().getId())
                 .auteurNom(avis.getAuteur().getNom())
@@ -20,4 +23,4 @@ public class AvisMapper {
                 .trajetId(avis.getTrajet() != null ? avis.getTrajet().getId() : null)
                 .build();
     }
-}
+}

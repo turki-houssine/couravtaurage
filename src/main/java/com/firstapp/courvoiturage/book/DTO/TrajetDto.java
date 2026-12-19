@@ -37,4 +37,11 @@ public class TrajetDto {
     private Double noteMoyenneConducteur;
     private Integer nombreAvisConducteur;
 
-}
+    // 🤝 Confiance
+    private Boolean femmesUniquement;
+    private String serieId;
+    private Boolean conducteurVerifie;
+    private Integer conducteurNombreTrajets;
+    private java.util.List<String> badgesConducteur;
+
+}

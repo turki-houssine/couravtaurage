@@ -63,6 +63,7 @@ public class AvisService {
 
             avisExistant.setNote(dto.getNote());
             avisExistant.setCommentaire(dto.getCommentaire());
+            appliquerCriteres(avisExistant, dto);
             avisExistant.setDateAvis(LocalDateTime.now());
 
             Avis saved = avisRepository.save(avisExistant);
@@ -79,6 +80,7 @@ public class AvisService {
         avis.setTrajet(trajet);
         avis.setNote(dto.getNote());
         avis.setCommentaire(dto.getCommentaire());
+        appliquerCriteres(avis, dto);
         avis.setDateAvis(LocalDateTime.now());
 
         Avis saved = avisRepository.save(avis);
@@ -163,6 +165,38 @@ public class AvisService {
         utilisateurRepository.save(destinataire);
     }
 
+    // ⭐ Critères détaillés (ponctualité, conduite, propreté) : chaque note est facultative
+    private void appliquerCriteres(Avis avis, AvisCreateDto dto) {
+        avis.setNotePonctualite(borner(dto.getNotePonctualite()));
+        avis.setNoteConduite(borner(dto.getNoteConduite()));
+        avis.setNoteProprete(borner(dto.getNoteProprete()));
+    }
+
+    private static Integer borner(Integer note) {
+        if (note == null || note < 1) return null;
+        return Math.min(note, 5);
+    }
+
+    /** Moyenne de chaque critère pour un conducteur (null si aucun avis détaillé). */
+    public java.util.Map<String, Object> getCriteresConducteur(Long conducteurId) {
+        List<Avis> avisRecus = avisRepository.findByDestinataireId(conducteurId).stream()
+                .filter(a -> a.getTrajet() != null && a.getTrajet().getConducteur() != null
+                        && a.getTrajet().getConducteur().getId().equals(conducteurId))
+                .toList();
+        java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+        r.put("ponctualite", moyenne(avisRecus.stream().map(Avis::getNotePonctualite).toList()));
+        r.put("conduite", moyenne(avisRecus.stream().map(Avis::getNoteConduite).toList()));
+        r.put("proprete", moyenne(avisRecus.stream().map(Avis::getNoteProprete).toList()));
+        r.put("nombreAvis", avisRecus.size());
+        return r;
+    }
+
+    private static Double moyenne(List<Integer> notes) {
+        var valeurs = notes.stream().filter(java.util.Objects::nonNull).mapToInt(Integer::intValue).toArray();
+        if (valeurs.length == 0) return null;
+        return Math.round(java.util.Arrays.stream(valeurs).average().orElse(0) * 10.0) / 10.0;
+    }
+
     public List<AvisDto> getAvisRecus(Long utilisateurId) {
         return avisRepository.findByDestinataireId(utilisateurId)
                 .stream()
@@ -198,6 +232,9 @@ public class AvisService {
 
         avis.setNote(dto.getNote());
         avis.setCommentaire(dto.getCommentaire());
+        avis.setNotePonctualite(borner(dto.getNotePonctualite()));
+        avis.setNoteConduite(borner(dto.getNoteConduite()));
+        avis.setNoteProprete(borner(dto.getNoteProprete()));
         avis.setDateAvis(LocalDateTime.now());
 
         Avis saved = avisRepository.save(avis);
@@ -243,4 +280,4 @@ public class AvisService {
                 .toList();
     }
 
-}
+}
