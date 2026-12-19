@@ -383,14 +383,20 @@ public class TrajetService {
 
     // 👇 AJOUT — recherche AVEC IA : force la normalisation par Gemini avant géocodage
     public Map<String, Object> rechercherAvecIA(String texteDepart, String texteArrivee, double maxDeviationKm) {
-        double[] coordsDepart = resoudreLieuAvecIA(texteDepart);
-        double[] coordsArrivee = resoudreLieuAvecIA(texteArrivee);
+        long debut = System.currentTimeMillis();
+
+        // 👇 UN SEUL appel Gemini pour le départ ET l'arrivée (avant : 2 appels successifs -> 2x plus lent)
+        String[] lieux = aiLocationService.interpreterLieuxDepartArrivee(texteDepart, texteArrivee);
+        double[] coordsDepart = geocoderLieuNormalise(lieux[0], texteDepart);
+        double[] coordsArrivee = geocoderLieuNormalise(lieux[1], texteArrivee);
 
         List<TrajetAvecPrixDto> trajets = trouverTrajetsSurLeChemin(
                 coordsDepart[0], coordsDepart[1],
                 coordsArrivee[0], coordsArrivee[1],
                 maxDeviationKm
         );
+
+        System.out.println("⏱️ Recherche IA " + texteDepart + " -> " + texteArrivee + " : " + (System.currentTimeMillis() - debut) + " ms");
 
         return Map.of(
                 "texteDepartOriginal", texteDepart,
@@ -610,7 +616,12 @@ public class TrajetService {
     // 👇 AJOUT — résolution AVEC IA : force la normalisation par Gemini avant géocodage
     private double[] resoudreLieuAvecIA(String texte) {
         String lieuNormalise = aiLocationService.interpreterLieu(texte);
-        if ("INCONNU".equalsIgnoreCase(lieuNormalise)) {
+        return geocoderLieuNormalise(lieuNormalise, texte);
+    }
+
+    // 👇 Géocode un lieu déjà normalisé par Gemini (avec repli sur la ville seule si besoin)
+    private double[] geocoderLieuNormalise(String lieuNormalise, String texte) {
+        if (lieuNormalise == null || lieuNormalise.isBlank() || "INCONNU".equalsIgnoreCase(lieuNormalise.trim())) {
             throw new RuntimeException("Je n'ai pas compris le lieu \"" + texte + "\", peux-tu préciser (ville, quartier) ?");
         }
 

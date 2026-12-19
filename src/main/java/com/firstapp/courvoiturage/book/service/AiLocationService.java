@@ -24,9 +24,14 @@ public class AiLocationService {
     @Value("#{'${gemini.api.keys:}'.split(',')}")
     private List<String> apiKeys;
 
-    // ⚠️ Vérifie que ce nom de modèle est bien valide côté Google AI Studio / Vertex.
-    private static final String BASE_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent";
+    // 👇 Modèle configurable (même modèle que Rafik par défaut : gemini.model).
+    // Avant : "gemini-3.5-flash" écrit en dur, différent de la config -> réponses très lentes.
+    @Value("${gemini.location-model:${gemini.model:gemini-3.6-flash}}")
+    private String modele;
+
+    private String baseUrl() {
+        return "https://generativelanguage.googleapis.com/v1beta/models/" + modele.trim() + ":generateContent";
+    }
 
     private static final String SYSTEM_PROMPT_DOUBLE = """
     Tu es un assistant qui convertit deux descriptions en langage naturel de lieux en Tunisie
@@ -122,7 +127,7 @@ public class AiLocationService {
 
     @SuppressWarnings("unchecked")
     private String appellerGeminiAvecCle(String apiKey, String systemPrompt, String texteUtilisateur, int maxTentatives) {
-        String url = UriComponentsBuilder.fromUriString(BASE_URL)
+        String url = UriComponentsBuilder.fromUriString(baseUrl())
                 .queryParam("key", apiKey)
                 .toUriString();
 
@@ -134,7 +139,9 @@ public class AiLocationService {
                         Map.of("parts", List.of(Map.of("text", texteUtilisateur)))
                 ),
                 "generationConfig", Map.of(
-                        "thinkingConfig", Map.of("thinkingBudget", 0)
+                        "thinkingConfig", Map.of("thinkingBudget", 0),
+                        "temperature", 0,
+                        "maxOutputTokens", 120
                 )
         );
 
@@ -143,16 +150,22 @@ public class AiLocationService {
         HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
 
         for (int i = 1; i <= maxTentatives; i++) {
+            long debut = System.currentTimeMillis();
             try {
                 Map<String, Object> response = restTemplate.postForObject(url, request, Map.class);
-                return extraireTexteReponse(response);
+                String texte = extraireTexteReponse(response);
+                System.out.println("⏱️ Gemini (" + modele + ") a répondu en " + (System.currentTimeMillis() - debut) + " ms : " + texte.replace("\n", " | "));
+                return texte;
 
             } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests e) {
                 // 👇 Remonté tel quel : c'est appellerGeminiAvecFallbackDeCle() qui décide
                 // de basculer sur la clé suivante, pas la peine de retenter ici.
                 throw e;
+            } catch (org.springframework.web.client.ResourceAccessException e) {
+                System.out.println("⏱️ Gemini n'a pas répondu après " + (System.currentTimeMillis() - debut) + " ms : " + e.getMessage());
+                throw new RuntimeException("La recherche intelligente met trop de temps à répondre. Réessaie, ou utilise la recherche classique.");
             } catch (org.springframework.web.client.HttpServerErrorException e) {
-                System.out.println("Gemini surchargé (tentative " + i + "/" + maxTentatives + "), on réessaye...");
+                System.out.println("Gemini surchargé (tentative " + i + "/" + maxTentatives + ", " + (System.currentTimeMillis() - debut) + " ms), on réessaye...");
                 if (i == maxTentatives) {
                     throw new RuntimeException("Gemini est temporairement indisponible, réessaie dans quelques instants.");
                 }
