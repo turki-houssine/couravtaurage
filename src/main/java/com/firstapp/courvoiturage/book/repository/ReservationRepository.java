@@ -24,6 +24,7 @@ public interface ReservationRepository extends JpaRepository<Reservation,Long> {
     List<Reservation> findByStatutAndTrajet_DateDepartBefore(StatutReservation statut, LocalDateTime date);
     long countByTrajet_Conducteur_IdAndStatutIn(Long conducteurId, List<StatutReservation> statuts);
     long countByPassagerIdAndStatut(Long passagerId, StatutReservation statut);
+    long countByStatut(StatutReservation statut);
 
 
 

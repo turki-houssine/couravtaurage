@@ -18,9 +18,15 @@ import java.util.Map;
 public class JwtUtil {
     @Value("${jwt.access-expiration-ms}")
     private long accessExpirationMs;
-    private final SecretKey key = Keys.hmacShaKeyFor(
-            "monSuperSecretJWTCovoiturageAppKeyQuiFaitAuMoins32Caracteres".getBytes(StandardCharsets.UTF_8)
-    );
+
+    // Clé de signature : lue depuis la config (variable d'environnement JWT_SECRET en production).
+    // En local, si rien n'est défini, on garde l'ancienne clé pour ne pas casser les tokens existants.
+    // ⚠️ Doit faire au moins 32 caractères.
+    private final SecretKey key;
+
+    public JwtUtil(@Value("${app.jwt.signing-key:monSuperSecretJWTCovoiturageAppKeyQuiFaitAuMoins32Caracteres}") String signingKey) {
+        this.key = Keys.hmacShaKeyFor(signingKey.getBytes(StandardCharsets.UTF_8));
+    }
 
     private static final long EXPIRATION = 86400000; // 24 heures
 

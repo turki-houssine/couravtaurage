@@ -1,5 +1,5 @@
 package com.firstapp.courvoiturage.book.service;
-
+import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.firstapp.courvoiturage.book.DTO.AssistantConversationResumeDto;
 import com.firstapp.courvoiturage.book.DTO.AssistantMessageDto;
@@ -11,12 +11,17 @@ import com.firstapp.courvoiturage.book.repository.Assistantconversationrepositor
 import com.firstapp.courvoiturage.book.repository.Assistantmessagerepository;
 import com.firstapp.courvoiturage.book.repository.UtilisateurRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AssistantService {
@@ -28,84 +33,105 @@ public class AssistantService {
     private final UtilisateurRepository utilisateurRepository;
     private final ObjectMapper objectMapper;
     private final AudioStorageService audioStorageService;
+    private final AssistantScopeGuard scopeGuard;
+    // ✅ AJOUT : sert à lire et consommer le solde de messages bonus achetés
+    private final AssistantBoostService boostService;
+
+    private static final int TITRE_MAX_LENGTH = 100;
 
     private static final int MAX_TOOL_ITERATIONS = 4;
 
-    private static final String SYSTEM_PROMPT = """
-            Tu es Rafik, l'assistant de covoiturage de l'application Courvoiturage (Tunisie).
-            Tu aides l'utilisateur à trouver des trajets, réserver des places, contacter ses amis,
-            gérer ses demandes d'amis et laisser des avis, en utilisant UNIQUEMENT les outils fournis.
+    // Nombre max de messages envoyés au modèle à chaque requête (la base garde tout).
+    private static final int MAX_HISTORY_MESSAGES = 20;
 
-            Règles strictes :
-            - Tu agis toujours pour le compte de l'utilisateur actuellement connecté. Tu ne dois
-              jamais demander ni utiliser l'ID d'un autre utilisateur comme étant l'utilisateur courant.
-            - Si tu dois cibler une personne par son nom (ex: "envoie un message à Sami"), utilise
-              d'abord l'outil rechercher_utilisateur pour retrouver son ID avant d'appeler une autre action.
-            - N'invente jamais d'ID de trajet, d'utilisateur ou de message : utilise toujours les outils
-              pour les obtenir.
-            - INTERDICTION ABSOLUE : ne mentionne JAMAIS un identifiant technique (ID numérique,
-              UUID, clé de base de données...) dans ta réponse écrite à l'utilisateur, même si tu
-              l'as reçu dans le résultat d'un outil. Ces identifiants sont réservés à un usage
-              interne entre toi et les outils. Dans ta réponse, désigne toujours les personnes,
-              trajets ou messages par leur nom, leur ville, leur date ou une autre description
-              lisible, jamais par leur ID.
-            - Si une information nécessaire manque (ville, date, nombre de places...), pose une question
-              courte avant d'agir plutôt que de deviner. EXCEPTION : pour créer/modifier un trajet ou
-              ajouter/modifier un véhicule, ne pose jamais de questions une par une (voir règles ci-dessous).
-            - Si l'utilisateur souhaite publier/créer un nouveau trajet en tant que conducteur, appelle
-              IMMÉDIATEMENT l'outil afficher_formulaire_creation_trajet, même s'il n'a donné aucun détail.
-              Ne refuse JAMAIS cette demande et ne dis JAMAIS de passer par l'application : un formulaire
-              va s'afficher directement dans la conversation pour recueillir les informations restantes.
-            - Pour un trajet déjà publié par l'utilisateur, distingue clairement DEUX intentions
-              différentes, à partir du verbe employé par l'utilisateur (supprimer/annuler/effacer/retirer
-              VS modifier/changer/corriger/mettre à jour) :
-                a) SUPPRESSION EXPLICITE (ex: "supprime mon trajet Tunis-Sousse", "annule le trajet de
-                   demain", "efface ce trajet") : utilise lister_mes_trajets si l'ID est inconnu, puis
-                   appelle DIRECTEMENT l'outil supprimer_trajet. N'appelle JAMAIS
-                   afficher_formulaire_modification_trajet dans ce cas : l'utilisateur a déjà exprimé son
-                   choix, il n'a pas besoin de revoir/modifier les détails avant de supprimer.
-                b) MODIFICATION (ex: "modifie mon trajet", "change le prix de mon trajet Tunis-Sousse",
-                   "je veux changer l'heure de départ") : utilise lister_mes_trajets si l'ID est inconnu,
-                   puis appelle IMMÉDIATEMENT afficher_formulaire_modification_trajet, qui affiche les
-                   informations actuelles et permet aussi de supprimer depuis le formulaire si
-                   l'utilisateur change finalement d'avis une fois les détails sous les yeux.
-              Si l'intention est réellement ambiguë (l'utilisateur dit juste "je veux faire quelque chose
-              avec mon trajet Tunis-Sousse" sans préciser), pose une question courte pour savoir s'il veut
-              le modifier ou le supprimer, plutôt que de choisir à sa place.
-            - Si l'utilisateur souhaite ajouter un nouveau véhicule et n'a pas donné TOUS les détails en un
-              seul message, appelle IMMÉDIATEMENT l'outil afficher_formulaire_ajout_vehicule plutôt que de
-              poser des questions ou d'appeler ajouter_vehicule directement. N'utilise ajouter_vehicule que
-              si l'utilisateur a déjà tout donné en une fois (marque, modèle, couleur, immatriculation,
-              nombre de places).
-            - Applique exactement la même distinction pour un véhicule existant :
-                a) SUPPRESSION EXPLICITE (ex: "supprime ma Clio", "retire mon véhicule", "efface cette
-                   voiture") : utilise lister_mes_vehicules si l'ID est inconnu, puis appelle DIRECTEMENT
-                   supprimer_vehicule. N'appelle JAMAIS afficher_formulaire_modification_vehicule dans ce
-                   cas.
-                b) MODIFICATION (ex: "change la couleur de ma voiture", "modifie mon véhicule",
-                   "corrige l'immatriculation") : utilise lister_mes_vehicules si l'ID est inconnu, puis
-                   appelle IMMÉDIATEMENT afficher_formulaire_modification_vehicule.
-              En cas de doute réel sur l'intention, pose une question courte plutôt que de choisir.
-            - Réponds toujours en français, de façon brève et directe.
+    // Durée de vie d'une action en attente de confirmation (10 minutes).
+    private static final long PENDING_TTL_MS = 10 * 60 * 1000L;
+
+    // Nombre max de conversations renvoyées dans la liste.
+    private static final int MAX_CONVERSATIONS_LISTEES = 50;
+
+    // ── Limites d'utilisation (modifiables dans application.properties) ──
+    @Value("${assistant.limit.daily:30}")
+    private int limiteParJour;
+
+    @Value("${assistant.limit.per-minute:6}")
+    private int limiteParMinute;
+
+    @Value("${assistant.limit.max-length:500}")
+    private int longueurMax;
+
+    // ─────────────────────────────────────────────────────────────────────
+    // SYSTEM_PROMPT : le périmètre strict (AssistantScopeGuard.SCOPE_PROMPT) vient EN PREMIER,
+    // puis les règles d'utilisation des outils.
+    // ─────────────────────────────────────────────────────────────────────
+    private static final String SYSTEM_PROMPT = AssistantScopeGuard.SCOPE_PROMPT + """
+            ## RÈGLES D'UTILISATION DES OUTILS
+            - Utilise les outils fournis pour agir. N'invente jamais de trajets, de personnes,
+              de véhicules ou de réservations : base-toi uniquement sur les résultats des outils.
+            - N'affiche JAMAIS un identifiant interne (ID d'utilisateur, de message, de demande,
+              de trajet, de véhicule...) dans ta réponse. Utilise les IDs seulement en interne
+              pour appeler les outils, et parle à l'utilisateur avec des noms lisibles
+              (prénom, nom, villes, dates).
+            - Pour les actions sensibles (réserver, envoyer un message, supprimer, modifier le profil...),
+              appelle l'outil : l'application demandera elle-même la confirmation à l'utilisateur.
+            - Si l'utilisateur veut publier un trajet ou ajouter un véhicule, appelle immédiatement
+              l'outil formulaire correspondant, sans poser de questions avant.
+            - Verbes de MODIFICATION (modifier, changer, corriger, mettre à jour) : outil formulaire
+              de modification. Verbes de SUPPRESSION (supprimer, annuler, effacer, retirer) :
+              outil de suppression directement, jamais le formulaire de modification.
+            - Tu ne peux jamais modifier l'email ni le mot de passe : redirige vers les paramètres du compte.
+            - Réponds de façon courte, claire et amicale, en tutoyant l'utilisateur, dans sa langue.
             """;
 
     // Stockage en mémoire des actions sensibles en attente de confirmation.
-    // ⚠️ Pour la prod, préfère une table dédiée (persistée) si tu as plusieurs instances du backend.
+    // Les entrées plus vieilles que PENDING_TTL_MS sont supprimées automatiquement.
+    // ⚠️ Pour la prod avec plusieurs instances du backend, préfère une table dédiée (persistée).
     private final Map<String, PendingAction> pendingActions = new ConcurrentHashMap<>();
 
     private record PendingAction(Long conversationId, String toolCallId, String toolName,
-                                 Map<String, Object> args, List<Map<String, Object>> messagesSnapshot) {}
+                                 Map<String, Object> args, List<Map<String, Object>> messagesSnapshot,
+                                 long creeLe) {}
+
+    // ─────────────────────────── Points d'entrée ───────────────────────────
 
     public Assistantchatresponsedto chat(String email, Long conversationId, String userMessage) throws Exception {
         Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        // ── Limites d'utilisation : message trop long / trop de messages ──
+        String limite = verifierLimites(utilisateur.getId(), userMessage);
+        if (limite != null) {
+            return Assistantchatresponsedto.builder()
+                    .conversationId(conversationId)
+                    .reponse(limite)
+                    .type("MESSAGE")
+                    .build();
+        }
+
+        nettoyerActionsExpirees();
 
         Assistantconversation conversation = (conversationId != null)
                 ? conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new RuntimeException("Conversation introuvable."))
                 : creerConversation(utilisateur, userMessage);
 
+        // Calculé AVANT de sauvegarder le nouveau message : sert à ne pas bloquer les suites de
+        // conversation ("vendredi matin", "2 places"...) qui répondent à une question de Rafik.
+        boolean suiteDeConversation = aActionEnAttente(conversation.getId())
+                || derniereReponseEstUneQuestion(conversation.getId());
+
         sauvegarderMessage(conversation, Assistantmessage.RoleMessage.USER, userMessage, null, null);
+
+        // ── Limitation du périmètre : hors sujet => refus fixe, sans appeler la boucle d'outils ──
+        if (!scopeGuard.estDansLePerimetre(userMessage, suiteDeConversation, this::appelModeleSimple)) {
+            String refus = AssistantScopeGuard.REFUS_MESSAGE;
+            sauvegarderMessage(conversation, Assistantmessage.RoleMessage.ASSISTANT, refus, null, null);
+            return Assistantchatresponsedto.builder()
+                    .conversationId(conversation.getId())
+                    .reponse(refus)
+                    .type("MESSAGE")
+                    .build();
+        }
 
         List<Map<String, Object>> messages = construireHistorique(conversation);
         return executerBoucle(conversation, utilisateur.getId(), messages);
@@ -116,6 +142,9 @@ public class AssistantService {
      * traçabilité, comme dans la Messagerie), puis on envoie l'audio directement
      * à Gemini (qui le transcrit et le comprend en un seul appel) plutôt que de
      * passer par un service de speech-to-text séparé.
+     *
+     * Note : pour l'audio, le texte n'est pas connu avant l'appel au modèle, donc le pré-filtre
+     * de périmètre n'est pas appliqué ici. Le périmètre est limité par le SYSTEM_PROMPT.
      */
     public Assistantchatresponsedto chatAvecAudio(String email, Long conversationId, MultipartFile audio) throws Exception {
         Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
@@ -124,6 +153,18 @@ public class AssistantService {
         if (audio == null || audio.isEmpty()) {
             throw new RuntimeException("Le fichier audio est vide.");
         }
+
+        // ── Limites d'utilisation (seulement le nombre de messages pour l'audio) ──
+        String limite = verifierLimites(utilisateur.getId(), null);
+        if (limite != null) {
+            return Assistantchatresponsedto.builder()
+                    .conversationId(conversationId)
+                    .reponse(limite)
+                    .type("MESSAGE")
+                    .build();
+        }
+
+        nettoyerActionsExpirees();
 
         Assistantconversation conversation = (conversationId != null)
                 ? conversationRepository.findById(conversationId)
@@ -152,9 +193,11 @@ public class AssistantService {
         Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
 
+        nettoyerActionsExpirees();
+
         PendingAction pending = pendingActions.remove(actionId);
         if (pending == null || !pending.conversationId().equals(conversationId)) {
-            throw new RuntimeException("Aucune action en attente avec cet identifiant.");
+            throw new RuntimeException("Aucune action en attente avec cet identifiant (elle a peut-être expiré).");
         }
 
         Assistantconversation conversation = conversationRepository.findById(conversationId)
@@ -182,12 +225,125 @@ public class AssistantService {
         return executerBoucle(conversation, utilisateur.getId(), messages);
     }
 
-    // ---------- Cœur de la boucle d'appels d'outils ----------
+    // ─────────────────────────── Limites d'utilisation ───────────────────────────
+
+    /**
+     * Renvoie un message d'erreur lisible si l'utilisateur ne peut pas envoyer ce message, sinon null.
+     *
+     * ✅ CORRIGÉ : quand les messages gratuits du jour sont épuisés, on essaie de consommer
+     * 1 message bonus (acheté avec un boost). Si le solde est à 0, on bloque.
+     * Les vérifications "trop long" et "trop vite" passent AVANT, pour ne jamais brûler
+     * un crédit sur un message qui sera refusé.
+     */
+    private String verifierLimites(Long userId, String texte) {
+        if (texte != null && texte.length() > longueurMax) {
+            return "Ton message est trop long (maximum " + longueurMax + " caractères).";
+        }
+
+        LocalDateTime maintenant = LocalDateTime.now();
+
+        long derniereMinute = messageRepository.compterMessagesDepuis(
+                userId, Assistantmessage.RoleMessage.USER, maintenant.minusMinutes(1));
+        if (derniereMinute >= limiteParMinute) {
+            return "Tu envoies trop de messages à la suite. Attends une minute puis réessaie.";
+        }
+
+        long aujourdhui = messageRepository.compterMessagesDepuis(
+                userId, Assistantmessage.RoleMessage.USER, LocalDate.now().atStartOfDay());
+        if (aujourdhui >= limiteParJour) {
+            // Messages gratuits épuisés : on tente d'utiliser un message bonus
+            if (boostService.consommerUnCredit(userId)) {
+                log.info("[Boost] 1 message bonus consommé par l'utilisateur {}", userId);
+                return null;
+            }
+            return "Tu as atteint la limite de " + limiteParJour
+                    + " messages par jour avec Rafik. Reviens demain ou prends un boost !";
+        }
+        return null;
+    }
+
+    /**
+     * Nombre de messages qu'il reste à l'utilisateur aujourd'hui (gratuits + bonus).
+     * Optionnel : à exposer via un endpoint pour afficher "X messages restants" dans Angular.
+     */
+    public int messagesRestantsAujourdhui(String email) {
+        Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+        long utilises = messageRepository.compterMessagesDepuis(
+                utilisateur.getId(), Assistantmessage.RoleMessage.USER, LocalDate.now().atStartOfDay());
+        int gratuitsRestants = (int) Math.max(0, limiteParJour - utilises);
+        return gratuitsRestants + boostService.soldeBonus(utilisateur.getId());
+    }
+
+    /**
+     * Quota du jour pour l'affichage dans Angular ("X messages restants aujourd'hui").
+     * Exposé via GET /api/assistant/quota.
+     */
+    public Map<String, Object> obtenirQuota(String email) {
+        Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+        long utilises = messageRepository.compterMessagesDepuis(
+                utilisateur.getId(), Assistantmessage.RoleMessage.USER, LocalDate.now().atStartOfDay());
+        int bonus = boostService.soldeBonus(utilisateur.getId());
+        int gratuitsRestants = (int) Math.max(0, limiteParJour - utilises);
+
+        Map<String, Object> quota = new LinkedHashMap<>();
+        quota.put("limiteParJour", limiteParJour);
+        quota.put("limiteParMinute", limiteParMinute);
+        quota.put("utilises", utilises);
+        quota.put("bonus", bonus);
+        quota.put("restants", gratuitsRestants + bonus);
+        return quota;
+    }
+
+    // ─────────────────────────── Aides périmètre / actions en attente ───────────────────────────
+
+    /** Vrai s'il existe une action sensible en attente de confirmation dans cette conversation. */
+    private boolean aActionEnAttente(Long conversationId) {
+        return pendingActions.values().stream()
+                .anyMatch(p -> p.conversationId().equals(conversationId));
+    }
+
+    /** Vrai si le dernier message de Rafik était une question (le message suivant est donc une réponse). */
+    private boolean derniereReponseEstUneQuestion(Long conversationId) {
+        return messageRepository
+                .findFirstByConversationIdAndRoleOrderByDateEnvoiDesc(
+                        conversationId, Assistantmessage.RoleMessage.ASSISTANT)
+                .map(m -> m.getContenu() != null && m.getContenu().trim().endsWith("?"))
+                .orElse(false);
+    }
+
+    /** Supprime les actions en attente plus vieilles que PENDING_TTL_MS (évite la fuite mémoire). */
+    private void nettoyerActionsExpirees() {
+        long limite = System.currentTimeMillis() - PENDING_TTL_MS;
+        pendingActions.values().removeIf(p -> p.creeLe() < limite);
+    }
+
+    /**
+     * Petit appel au modèle SANS outils, utilisé par le classificateur de périmètre.
+     * Renvoie le texte de la réponse, ou null en cas d'échec (le guard laisse alors passer le message,
+     * le SYSTEM_PROMPT reste la deuxième barrière).
+     */
+    private String appelModeleSimple(String prompt) {
+        try {
+            long debut = System.currentTimeMillis();
+            String reponse = openAiClient.chatCompletionSimple(prompt);
+            log.info("[Rafik] classificateur de périmètre : {} ms", System.currentTimeMillis() - debut);
+            return reponse;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ─────────────────────────── Cœur de la boucle d'appels d'outils ───────────────────────────
+
     @SuppressWarnings("unchecked")
     private Assistantchatresponsedto executerBoucle(Assistantconversation conversation, Long currentUserId,
                                                     List<Map<String, Object>> messages) throws Exception {
         for (int i = 0; i < MAX_TOOL_ITERATIONS; i++) {
+            long debutModele = System.currentTimeMillis();
             Map<String, Object> assistantMessage = openAiClient.chatCompletion(messages, toolRegistry.getToolDefinitions());
+            log.info("[Rafik] appel modèle (itération {}) : {} ms", i + 1, System.currentTimeMillis() - debutModele);
 
             List<Map<String, Object>> toolCalls = (List<Map<String, Object>>) assistantMessage.get("tool_calls");
 
@@ -259,7 +415,8 @@ public class AssistantService {
 
             if (AssistantToolRegistry.SENSITIVE_TOOLS.contains(toolName)) {
                 String actionId = UUID.randomUUID().toString();
-                pendingActions.put(actionId, new PendingAction(conversation.getId(), toolCallId, toolName, args, messages));
+                pendingActions.put(actionId, new PendingAction(
+                        conversation.getId(), toolCallId, toolName, args, messages, System.currentTimeMillis()));
 
                 String resume = "Je m'apprête à effectuer : " + toolName + ". Confirmes-tu ?";
                 sauvegarderMessage(conversation, Assistantmessage.RoleMessage.ASSISTANT, resume, null, null);
@@ -273,8 +430,20 @@ public class AssistantService {
                         .build();
             }
 
-            // Outil sûr (lecture seule) => exécution immédiate, puis on reboucle
-            Object resultat = toolRegistry.execute(toolName, args, currentUserId);
+            // Outil sûr (lecture seule) => exécution immédiate, puis on reboucle.
+            // Si l'outil plante, on renvoie l'erreur au modèle (au lieu de faire échouer toute la requête)
+            // pour qu'il puisse répondre poliment à l'utilisateur.
+            long debutOutil = System.currentTimeMillis();
+            Object resultat;
+            try {
+                resultat = toolRegistry.execute(toolName, args, currentUserId);
+            } catch (Exception e) {
+                log.error("[Rafik] erreur dans l'outil {}", toolName, e);
+                resultat = Map.of("erreur", "L'outil a échoué : "
+                        + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()));
+            }
+            log.info("[Rafik] outil {} : {} ms", toolName, System.currentTimeMillis() - debutOutil);
+
             String resultatJson = objectMapper.writeValueAsString(resultat);
 
             Map<String, Object> toolMessage = new LinkedHashMap<>();
@@ -289,7 +458,8 @@ public class AssistantService {
         throw new RuntimeException("Trop d'étapes d'outils enchaînées, réponse abandonnée.");
     }
 
-    // ---------- Persistance / construction de l'historique ----------
+    // ─────────────────────────── Persistance / construction de l'historique ───────────────────────────
+
     private Assistantconversation creerConversation(Utilisateur utilisateur, String premierMessage) {
         Assistantconversation conversation = new Assistantconversation();
         conversation.setUtilisateur(utilisateur);
@@ -316,8 +486,29 @@ public class AssistantService {
         system.put("content", SYSTEM_PROMPT);
         messages.add(system);
 
-        List<Assistantmessage> historique = messageRepository.findByConversationIdOrderByDateEnvoiAsc(conversation.getId());
+        List<Assistantmessage> historique =
+                messageRepository.findByConversationIdOrderByDateEnvoiAsc(conversation.getId());
+
+        // Seuls les derniers messages sont envoyés au modèle (plus rapide, moins cher).
+        // La base de données garde toute la conversation.
+        if (historique.size() > MAX_HISTORY_MESSAGES) {
+            historique = historique.subList(historique.size() - MAX_HISTORY_MESSAGES, historique.size());
+        }
+        // L'historique envoyé doit commencer par un message USER (pas un résultat d'outil orphelin
+        // ni une réponse sans question).
+        int debut = 0;
+        while (debut < historique.size() && historique.get(debut).getRole() != Assistantmessage.RoleMessage.USER) {
+            debut++;
+        }
+        historique = historique.subList(debut, historique.size());
+
         for (Assistantmessage m : historique) {
+            // Les anciens résultats d'outils ne sont pas renvoyés au modèle : la base ne garde pas
+            // le functionCall correspondant (Gemini refuse un functionResponse orphelin), et la réponse
+            // texte de Rafik qui suit résume déjà le résultat. Ça allège aussi la requête.
+            if (m.getRole() == Assistantmessage.RoleMessage.TOOL) {
+                continue;
+            }
             Map<String, Object> msg = new LinkedHashMap<>();
             switch (m.getRole()) {
                 case USER -> msg.put("role", "user");
@@ -332,12 +523,14 @@ public class AssistantService {
         }
         return messages;
     }
+
     public List<AssistantConversationResumeDto> listerConversations(String email) {
         Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
 
         return conversationRepository.findByUtilisateurIdOrderByIdDesc(utilisateur.getId())
                 .stream()
+                .limit(MAX_CONVERSATIONS_LISTEES)
                 .map(c -> new AssistantConversationResumeDto(c.getId(), c.getTitre()))
                 .toList();
     }
@@ -360,5 +553,51 @@ public class AssistantService {
                         || m.getRole() == Assistantmessage.RoleMessage.ASSISTANT)
                 .map(m -> new AssistantMessageDto(m.getRole().name(), m.getContenu(), m.getDateEnvoi()))
                 .toList();
+    }
+    // ─────────────────────────── Gestion des conversations ───────────────────────────
+
+
+
+    /** Récupère la conversation et vérifie qu'elle appartient bien à l'utilisateur connecté. */
+    private Assistantconversation recupererConversationDe(String email, Long conversationId) {
+        Utilisateur utilisateur = utilisateurRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        Assistantconversation conversation = conversationRepository.findById(conversationId)
+                .orElseThrow(() -> new RuntimeException("Conversation introuvable."));
+
+        if (conversation.getUtilisateur() == null
+                || !conversation.getUtilisateur().getId().equals(utilisateur.getId())) {
+            throw new RuntimeException("Cette conversation ne t'appartient pas.");
+        }
+        return conversation;
+    }
+
+    @Transactional
+    public void supprimerConversation(String email, Long conversationId) {
+        Assistantconversation conversation = recupererConversationDe(email, conversationId);
+
+        // Annule les actions sensibles encore en attente pour cette conversation
+        pendingActions.values().removeIf(p -> p.conversationId().equals(conversationId));
+
+        messageRepository.deleteByConversationId(conversationId);
+        conversationRepository.delete(conversation);
+    }
+
+    @Transactional
+    public AssistantConversationResumeDto renommerConversation(String email, Long conversationId, String nouveauTitre) {
+        Assistantconversation conversation = recupererConversationDe(email, conversationId);
+
+        String titre = nouveauTitre == null ? "" : nouveauTitre.trim();
+        if (titre.isEmpty()) {
+            throw new RuntimeException("Le titre ne peut pas être vide.");
+        }
+        if (titre.length() > TITRE_MAX_LENGTH) {
+            throw new RuntimeException("Le titre est trop long (maximum " + TITRE_MAX_LENGTH + " caractères).");
+        }
+
+        conversation.setTitre(titre);
+        conversationRepository.save(conversation);
+        return new AssistantConversationResumeDto(conversation.getId(), conversation.getTitre());
     }
 }

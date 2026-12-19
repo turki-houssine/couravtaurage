@@ -8,6 +8,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.*;
@@ -37,6 +38,15 @@ public class OpenAiClient {
     @Value("${gemini.model:gemini-3.6-flash}")
     private String model;
 
+    /**
+     * Budget de réflexion du modèle pour la requête PRINCIPALE de l'assistant.
+     * -1 (défaut) = on n'envoie rien, le modèle décide seul.
+     * 0 = réflexion désactivée (plus rapide). Si l'API renvoie une erreur 400 avec 0,
+     * remets -1 dans application.properties : gemini.thinking-budget-main=-1
+     */
+    @Value("${gemini.thinking-budget-main:-1}")
+    private int thinkingBudgetMain;
+
     private List<String> clesApi;
     private final AtomicInteger indexCle = new AtomicInteger(0);
 
@@ -47,7 +57,11 @@ public class OpenAiClient {
 
     private List<String> getClesApi() {
         if (clesApi == null) {
-            clesApi = Arrays.asList(clesApiBrutes.split(","));
+            // trim() : évite qu'un espace après une virgule dans application.properties invalide une clé
+            clesApi = Arrays.stream(clesApiBrutes.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
         }
         return clesApi;
     }
@@ -59,10 +73,34 @@ public class OpenAiClient {
     /**
      * Même signature que l'ancien client OpenAI : AssistantService n'a rien à changer.
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> chatCompletion(List<Map<String, Object>> messages, List<Map<String, Object>> tools) {
         Map<String, Object> corpsGemini = convertirVersFormatGemini(messages, tools);
+        return appelerAvecRotationDesCles(corpsGemini);
+    }
 
+    /**
+     * Appel léger SANS outils, avec réflexion désactivée et réponse très courte.
+     * Utilisé par le classificateur de périmètre (AssistantScopeGuard) : rapide et peu coûteux.
+     * Renvoie le texte de la réponse (ou null si vide).
+     */
+    public String chatCompletionSimple(String prompt) {
+        Map<String, Object> generationConfig = new LinkedHashMap<>();
+        generationConfig.put("temperature", 0);
+        generationConfig.put("maxOutputTokens", 10);
+        generationConfig.put("thinkingConfig", Map.of("thinkingBudget", 0));
+
+        Map<String, Object> corps = new LinkedHashMap<>();
+        corps.put("contents", List.of(Map.of(
+                "role", "user",
+                "parts", List.of(Map.of("text", prompt)))));
+        corps.put("generationConfig", generationConfig);
+
+        Map<String, Object> reponse = appelerAvecRotationDesCles(corps);
+        return reponse != null ? (String) reponse.get("content") : null;
+    }
+
+    /** Essaie chaque clé API à tour de rôle en cas de quota (429), clé invalide (401/403) ou surcharge (503). */
+    private Map<String, Object> appelerAvecRotationDesCles(Map<String, Object> corpsGemini) {
         List<String> cles = getClesApi();
         RuntimeException derniereErreur = null;
 
@@ -74,9 +112,11 @@ public class OpenAiClient {
                 derniereErreur = e; // clé limitée -> on essaie la suivante
             } catch (HttpClientErrorException.Forbidden | HttpClientErrorException.Unauthorized e) {
                 derniereErreur = e; // clé invalide -> on essaie la suivante
+            } catch (HttpServerErrorException.ServiceUnavailable e) {
+                derniereErreur = e; // modèle surchargé (503) -> on réessaie avec la clé suivante
             }
         }
-        throw new RuntimeException("Toutes les clés Gemini sont indisponibles (quota ou clé invalide).", derniereErreur);
+        throw new RuntimeException("Toutes les clés Gemini sont indisponibles (quota, clé invalide ou service surchargé).", derniereErreur);
     }
 
     // ---------- Requête : OpenAI -> Gemini ----------
@@ -194,7 +234,14 @@ public class OpenAiClient {
         if (tools != null && !tools.isEmpty()) {
             corps.put("tools", List.of(Map.of("functionDeclarations", convertirToolsVersGemini(tools))));
         }
-        corps.put("generationConfig", Map.of("temperature", 0.3));
+
+        // Température alignée sur AssistantScopeGuard (réponses plus stables, moins de dérive hors sujet)
+        Map<String, Object> generationConfig = new LinkedHashMap<>();
+        generationConfig.put("temperature", AssistantScopeGuard.TEMPERATURE);
+        if (thinkingBudgetMain >= 0) {
+            generationConfig.put("thinkingConfig", Map.of("thinkingBudget", thinkingBudgetMain));
+        }
+        corps.put("generationConfig", generationConfig);
 
         return corps;
     }
@@ -238,44 +285,48 @@ public class OpenAiClient {
         }
 
         Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-        List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
+        List<Map<String, Object>> parts = content != null
+                ? (List<Map<String, Object>>) content.get("parts")
+                : null;
 
         StringBuilder texte = new StringBuilder();
         List<Map<String, Object>> toolCalls = new ArrayList<>();
 
-        for (Map<String, Object> part : parts) {
-            if (part.containsKey("text")) {
-                texte.append((String) part.get("text"));
-            }
-            if (part.containsKey("functionCall")) {
-                Map<String, Object> fc = (Map<String, Object>) part.get("functionCall");
-                String nom = (String) fc.get("name");
-                Map<String, Object> args = (Map<String, Object>) fc.getOrDefault("args", Map.of());
-
-                // Récupère le thoughtSignature renvoyé par Gemini pour ce functionCall.
-                // Il faudra le renvoyer tel quel au prochain appel (voir convertirVersFormatGemini).
-                String thoughtSignature = (String) part.get("thoughtSignature");
-
-                String argumentsJson;
-                try {
-                    argumentsJson = objectMapper.writeValueAsString(args);
-                } catch (Exception e) {
-                    argumentsJson = "{}";
+        if (parts != null) {
+            for (Map<String, Object> part : parts) {
+                if (part.containsKey("text")) {
+                    texte.append((String) part.get("text"));
                 }
+                if (part.containsKey("functionCall")) {
+                    Map<String, Object> fc = (Map<String, Object>) part.get("functionCall");
+                    String nom = (String) fc.get("name");
+                    Map<String, Object> args = (Map<String, Object>) fc.getOrDefault("args", Map.of());
 
-                Map<String, Object> function = new LinkedHashMap<>();
-                function.put("name", nom);
-                function.put("arguments", argumentsJson);
-                if (thoughtSignature != null) {
-                    function.put("thought_signature", thoughtSignature);
+                    // Récupère le thoughtSignature renvoyé par Gemini pour ce functionCall.
+                    // Il faudra le renvoyer tel quel au prochain appel (voir convertirVersFormatGemini).
+                    String thoughtSignature = (String) part.get("thoughtSignature");
+
+                    String argumentsJson;
+                    try {
+                        argumentsJson = objectMapper.writeValueAsString(args);
+                    } catch (Exception e) {
+                        argumentsJson = "{}";
+                    }
+
+                    Map<String, Object> function = new LinkedHashMap<>();
+                    function.put("name", nom);
+                    function.put("arguments", argumentsJson);
+                    if (thoughtSignature != null) {
+                        function.put("thought_signature", thoughtSignature);
+                    }
+
+                    Map<String, Object> toolCall = new LinkedHashMap<>();
+                    toolCall.put("id", "call_" + UUID.randomUUID());
+                    toolCall.put("type", "function");
+                    toolCall.put("function", function);
+
+                    toolCalls.add(toolCall);
                 }
-
-                Map<String, Object> toolCall = new LinkedHashMap<>();
-                toolCall.put("id", "call_" + UUID.randomUUID());
-                toolCall.put("type", "function");
-                toolCall.put("function", function);
-
-                toolCalls.add(toolCall);
             }
         }
 

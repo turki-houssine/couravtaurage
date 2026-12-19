@@ -20,5 +20,6 @@ public interface AvisRepository extends JpaRepository<Avis, Long> {
     Optional<Avis> findByAuteurIdAndDestinataireIdAndTrajetId(Long auteurId, Long destinataireId, Long trajetId);
     // AvisRepository
     List<Avis> findByAuteurId(Long auteurId);
+    List<Avis> findByTrajetId(Long trajetId);
 
 }

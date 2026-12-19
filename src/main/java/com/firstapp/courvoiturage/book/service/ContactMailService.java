@@ -4,8 +4,6 @@ import com.firstapp.courvoiturage.book.entity.Contact;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -26,27 +24,20 @@ public class ContactMailService {
 
     private static final Logger log = LoggerFactory.getLogger(ContactMailService.class);
 
-    private final JavaMailSender mailSender;
+    // 👇 Envoi via MailSenderService : Gmail SMTP en local, API Brevo en production
+    private final MailSenderService mailSenderService;
 
     @Value("${contact.support-email:houssineturki45@gmail.com}")
     private String emailSupport;
 
-    // 👇 adresse d'expédition — doit correspondre (ou être cohérente) au compte
-    // authentifié auprès du serveur SMTP (spring.mail.username dans application.properties)
-    @Value("${spring.mail.username}")
-    private String emailExpediteur;
-
-    public ContactMailService(JavaMailSender mailSender) {
-        this.mailSender = mailSender;
+    public ContactMailService(MailSenderService mailSenderService) {
+        this.mailSenderService = mailSenderService;
     }
 
     @Async
     public void envoyerNotificationSupport(Contact contact) {
-        SimpleMailMessage mail = new SimpleMailMessage();
-        mail.setFrom(emailExpediteur);
-        mail.setTo(emailSupport);
-        mail.setSubject("📩 Nouveau message de contact — " + contact.getSujet());
-        mail.setText(
+        String sujet = "📩 Nouveau message de contact — " + contact.getSujet();
+        String texte = (
                 "Nouveau message reçu via le formulaire de contact :\n\n" +
                         "Nom : " + contact.getPrenom() + " " + contact.getNom() + "\n" +
                         "Email : " + contact.getEmail() + "\n" +
@@ -56,7 +47,7 @@ public class ContactMailService {
                         "Reçu le : " + contact.getDateEnvoi()
         );
         try {
-            mailSender.send(mail);
+            mailSenderService.envoyerTexte(emailSupport, sujet, texte);
         } catch (Exception e) {
             log.error("❌ Échec envoi email notification support (contact id={})", contact.getId(), e);
         }
@@ -64,11 +55,8 @@ public class ContactMailService {
 
     @Async
     public void envoyerConfirmationUtilisateur(Contact contact) {
-        SimpleMailMessage mail = new SimpleMailMessage();
-        mail.setFrom(emailExpediteur);
-        mail.setTo(contact.getEmail());
-        mail.setSubject("Nous avons bien reçu votre message — Covoiturage");
-        mail.setText(
+        String sujet = "Nous avons bien reçu votre message — Covoiturage";
+        String texte = (
                 "Bonjour " + contact.getPrenom() + ",\n\n" +
                         "Merci de nous avoir contactés. Nous avons bien reçu votre message concernant : " +
                         contact.getSujet() + ".\n" +
@@ -77,7 +65,7 @@ public class ContactMailService {
                         "À bientôt,\nL'équipe Covoiturage"
         );
         try {
-            mailSender.send(mail);
+            mailSenderService.envoyerTexte(contact.getEmail(), sujet, texte);
         } catch (Exception e) {
             log.error("❌ Échec envoi email confirmation utilisateur (contact id={})", contact.getId(), e);
         }

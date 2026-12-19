@@ -1,4 +1,8 @@
 package com.firstapp.courvoiturage.book.controller;
+import org.springframework.format.annotation.DateTimeFormat;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 import com.firstapp.courvoiturage.book.DTO.TrajetCreateDto;
 import com.firstapp.courvoiturage.book.DTO.TrajetDto;
@@ -120,5 +124,28 @@ public class TrajetController {
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
+    }
+    @GetMapping("/filtrer")
+    public List<TrajetDto> filtrer(
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateMin,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime dateMax,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.TIME) LocalTime heureMin,
+
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.TIME) LocalTime heureMax,
+
+            @RequestParam(required = false) Double noteMin,
+            @RequestParam(required = false) BigDecimal prixMax,
+            @RequestParam(required = false) Integer placesMin,
+            @RequestParam(required = false) Long excludeConducteurId) {
+
+        return trajetService.filtrerTrajets(
+                dateMin, dateMax, heureMin, heureMax,
+                noteMin, prixMax, placesMin, excludeConducteurId);
     }
 }

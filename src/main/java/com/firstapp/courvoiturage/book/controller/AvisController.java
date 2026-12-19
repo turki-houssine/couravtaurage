@@ -2,6 +2,7 @@ package com.firstapp.courvoiturage.book.controller;
 
 import com.firstapp.courvoiturage.book.DTO.AvisCreateDto;
 import com.firstapp.courvoiturage.book.DTO.AvisDto;
+import com.firstapp.courvoiturage.book.DTO.AvisTrajetDto;
 import com.firstapp.courvoiturage.book.DTO.AvisUpdateDto;
 import com.firstapp.courvoiturage.book.service.AvisService;
 import jakarta.validation.Valid;
@@ -39,5 +40,9 @@ public class AvisController {
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
+    }
+    @GetMapping("/trajet/{trajetId}")
+    public List<AvisTrajetDto> avisDuTrajet(@PathVariable Long trajetId) {
+        return avisService.getAvisPassagersDuTrajet(trajetId);
     }
 }

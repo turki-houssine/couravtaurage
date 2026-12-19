@@ -1,5 +1,5 @@
 package com.firstapp.courvoiturage.book.service;
-
+import com.firstapp.courvoiturage.book.DTO.AvisTrajetDto;
 import com.firstapp.courvoiturage.book.DTO.AvisCreateDto;
 import com.firstapp.courvoiturage.book.DTO.AvisDto;
 import com.firstapp.courvoiturage.book.DTO.AvisUpdateDto;
@@ -206,4 +206,41 @@ public class AvisService {
 
         return avisMapper.toDto(saved);
     }
+    /**
+     * Avis laissés par les passagers sur un trajet (passager -> conducteur).
+     * On garde uniquement les avis dont le destinataire est le conducteur du trajet.
+     */
+    @Transactional(readOnly = true)
+    public List<AvisTrajetDto> getAvisPassagersDuTrajet(Long trajetId) {
+        Trajet trajet = trajetRepository.findById(trajetId)
+                .orElseThrow(() -> new RuntimeException("Trajet introuvable : " + trajetId));
+
+        if (trajet.getConducteur() == null) {
+            return List.of();
+        }
+        Long conducteurId = trajet.getConducteur().getId();
+
+        return avisRepository.findByTrajetId(trajetId).stream()
+                .filter(a -> a.getAuteur() != null
+                        && a.getDestinataire() != null
+                        && conducteurId.equals(a.getDestinataire().getId())
+                        && !conducteurId.equals(a.getAuteur().getId()))
+                .sorted((a, b) -> {
+                    if (a.getDateAvis() == null) return 1;
+                    if (b.getDateAvis() == null) return -1;
+                    return b.getDateAvis().compareTo(a.getDateAvis()); // plus récents d'abord
+                })
+                .map(a -> AvisTrajetDto.builder()
+                        .id(a.getId())
+                        .auteurId(a.getAuteur().getId())
+                        .auteurNom(a.getAuteur().getNom())
+                        .auteurPrenom(a.getAuteur().getPrenom())
+                        .auteurPhotoUrl(a.getAuteur().getPhotoUrl())
+                        .note(a.getNote())
+                        .commentaire(a.getCommentaire())
+                        .dateAvis(a.getDateAvis())
+                        .build())
+                .toList();
+    }
+
 }

@@ -1,5 +1,5 @@
 package com.firstapp.courvoiturage.book.service;
-
+import java.time.LocalTime;
 import com.firstapp.courvoiturage.book.DTO.TrajetAvecPrixDto;
 import com.firstapp.courvoiturage.book.DTO.TrajetCreateDto;
 import com.firstapp.courvoiturage.book.DTO.TrajetDto;
@@ -131,6 +131,79 @@ public class TrajetService {
         return trajets.stream()
                 .map(this::toDTO)
                 .toList();
+    }
+    // 👇 AJOUTÉ : filtres de la carte interactive
+    public List<TrajetDto> filtrerTrajets(
+            LocalDateTime dateMin,
+            LocalDateTime dateMax,
+            LocalTime heureMin,
+            LocalTime heureMax,
+            Double noteMin,
+            BigDecimal prixMax,
+            Integer placesMin,
+            Long excludeConducteurId) {
+
+        actualiserTousLesStatuts();
+
+        return trajetRepository.findAll().stream()
+                // trajets non terminés et non annulés
+                .filter(t -> t.getStatut() != StatutTrajet.TERMINE
+                        && t.getStatut() != StatutTrajet.ANNULE)
+
+                // exclure les trajets de l'utilisateur connecté
+                .filter(t -> excludeConducteurId == null
+                        || t.getConducteur() == null
+                        || !excludeConducteurId.equals(t.getConducteur().getId()))
+
+                // intervalle de dates (date de départ)
+                .filter(t -> dateMin == null
+                        || (t.getDateDepart() != null && !t.getDateDepart().isBefore(dateMin)))
+                .filter(t -> dateMax == null
+                        || (t.getDateDepart() != null && !t.getDateDepart().isAfter(dateMax)))
+
+                // intervalle d'heures dans la journée (ex: 08:00 -> 12:00)
+                .filter(t -> heureDansIntervalle(t.getDateDepart(), heureMin, heureMax))
+
+                // note minimale du conducteur (étoiles)
+                .filter(t -> {
+                    if (noteMin == null) return true;
+                    Utilisateur c = t.getConducteur();
+                    double note = (c != null && c.getNoteMoyenneConducteur() != null)
+                            ? c.getNoteMoyenneConducteur() : 0.0;
+                    return note >= noteMin;
+                })
+
+                // prix maximum par place
+                .filter(t -> prixMax == null
+                        || (t.getPrixParPlace() != null && t.getPrixParPlace().compareTo(prixMax) <= 0))
+
+                // nombre de places minimum
+                .filter(t -> placesMin == null || t.getPlacesDisponibles() >= placesMin)
+
+                .sorted((a, b) -> {
+                    if (a.getDateDepart() == null) return 1;
+                    if (b.getDateDepart() == null) return -1;
+                    return a.getDateDepart().compareTo(b.getDateDepart());
+                })
+                .map(this::toDTO)
+                .toList();
+    }
+
+    // 👇 AJOUTÉ : gère aussi les intervalles qui passent minuit (ex: 22:00 -> 02:00)
+    private boolean heureDansIntervalle(LocalDateTime dateDepart, LocalTime min, LocalTime max) {
+        if (min == null && max == null) return true;
+        if (dateDepart == null) return false;
+
+        LocalTime h = dateDepart.toLocalTime();
+
+        if (min != null && max != null) {
+            if (min.isAfter(max)) {
+                return !h.isBefore(min) || !h.isAfter(max); // passe minuit
+            }
+            return !h.isBefore(min) && !h.isAfter(max);
+        }
+        if (min != null) return !h.isBefore(min);
+        return !h.isAfter(max);
     }
 
     @Transactional

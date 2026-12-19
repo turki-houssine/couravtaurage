@@ -10,10 +10,10 @@ import java.io.File;
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
 
-    @Value("${app.upload.dir}")
+    @Value("${app.upload.dir:uploads/photos-profil}")
     private String uploadDir;
 
-    @Value("${app.upload.vehicules.dir}")
+    @Value("${app.upload.vehicules.dir:uploads/photos-vehicules}")
     private String uploadVehiculesDir;
 
     @Override

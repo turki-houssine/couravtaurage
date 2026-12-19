@@ -1,10 +1,11 @@
 package com.firstapp.courvoiturage.book.controller;
-
+import lombok.extern.slf4j.Slf4j;
 import com.firstapp.courvoiturage.book.DTO.Assistantchatrequestdto;
 import com.firstapp.courvoiturage.book.DTO.Assistantchatresponsedto;
 import com.firstapp.courvoiturage.book.DTO.AssistantConfirmRequestDto;
 import com.firstapp.courvoiturage.book.DTO.AssistantConversationResumeDto;
 import com.firstapp.courvoiturage.book.DTO.AssistantMessageDto;
+import com.firstapp.courvoiturage.book.DTO.AssistantRenommerConversationRequest;
 import com.firstapp.courvoiturage.book.service.AssistantService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -15,7 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
-
+@Slf4j
 @RestController
 @RequestMapping("/api/assistant")
 @RequiredArgsConstructor
@@ -35,7 +36,7 @@ public class AssistantController {
         return ResponseEntity.ok(response);
     }
 
-    // Nouvel endpoint : envoi d'un message vocal à l'assistant.
+    // Envoi d'un message vocal à l'assistant.
     // multipart/form-data avec un champ "audio" (fichier) et un paramètre
     // optionnel "conversationId" (peut être absent pour créer une nouvelle conversation).
     @PostMapping(value = "/chat-audio", consumes = "multipart/form-data")
@@ -65,9 +66,7 @@ public class AssistantController {
         return ResponseEntity.ok(response);
     }
 
-    // ── AJOUT : liste des conversations de l'utilisateur connecté, la plus
-    // récente en premier. Permet au frontend de recharger la dernière
-    // conversation après fermeture/réouverture du composant. ──
+    // Liste des conversations de l'utilisateur connecté, la plus récente en premier.
     @GetMapping("/conversations")
     public ResponseEntity<List<AssistantConversationResumeDto>> listerConversations(Authentication authentication) {
         String email = authentication.getName();
@@ -75,9 +74,8 @@ public class AssistantController {
         return ResponseEntity.ok(conversations);
     }
 
-    // ── AJOUT : historique des messages d'une conversation précise.
-    // La vérification que la conversation appartient bien à l'utilisateur
-    // connecté est faite côté service (jamais faire confiance à l'ID seul). ──
+    // Historique des messages d'une conversation précise.
+    // La vérification de propriété est faite côté service.
     @GetMapping("/conversations/{conversationId}/messages")
     public ResponseEntity<List<AssistantMessageDto>> obtenirMessages(
             @PathVariable Long conversationId,
@@ -87,9 +85,45 @@ public class AssistantController {
         return ResponseEntity.ok(messages);
     }
 
+    // ── AJOUT : supprime une conversation (et tous ses messages) ──
+    @DeleteMapping("/conversations/{conversationId}")
+    public ResponseEntity<Void> supprimerConversation(
+            @PathVariable Long conversationId,
+            Authentication authentication) {
+        String email = authentication.getName();
+        assistantService.supprimerConversation(email, conversationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ── AJOUT : renomme une conversation. Body attendu : { "titre": "Nouveau titre" } ──
+    @PutMapping("/conversations/{conversationId}/titre")
+    public ResponseEntity<AssistantConversationResumeDto> renommerConversation(
+            @PathVariable Long conversationId,
+            @RequestBody AssistantRenommerConversationRequest request,
+            Authentication authentication) {
+        String email = authentication.getName();
+        AssistantConversationResumeDto conversation =
+                assistantService.renommerConversation(email, conversationId, request.getTitre());
+        return ResponseEntity.ok(conversation);
+    }
+
+    @GetMapping("/quota")
+    public ResponseEntity<Map<String, Object>> quota(Authentication authentication) {
+        return ResponseEntity.ok(assistantService.obtenirQuota(authentication.getName()));
+    }
+
+
     @ExceptionHandler(RuntimeException.class)
-    public ResponseEntity<Map<String, String>> handleRuntime(RuntimeException ex) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(Map.of("erreur", ex.getMessage() != null ? ex.getMessage() : "Erreur inconnue."));
+    public ResponseEntity<Map<String, String>> handleRuntime(RuntimeException e) {
+        log.warn("Erreur assistant : {}", e.getMessage());
+        return ResponseEntity.badRequest()
+                .body(Map.of("erreur", e.getMessage() != null ? e.getMessage() : "Erreur inconnue."));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, String>> handleException(Exception e) {
+        log.error("Erreur assistant", e);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(Map.of("erreur", "Une erreur est survenue, réessaie dans un instant."));
     }
 }

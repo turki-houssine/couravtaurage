@@ -21,5 +21,9 @@ public interface TrajetRepository extends JpaRepository<Trajet, Long> {
     List<Trajet> findByConducteurIdNot(Long conducteurId);
     List<Trajet> findByStatut(StatutTrajet statut);
     List<Trajet> findByVehiculeId(Long vehiculeId);
+    @Query("SELECT CAST(t.dateDepart AS LocalDate), COUNT(t) FROM Trajet t " +
+            "WHERE t.dateDepart >= :depuis " +
+            "GROUP BY CAST(t.dateDepart AS LocalDate) ORDER BY CAST(t.dateDepart AS LocalDate)")
+    List<Object[]> trajetsParJour(@Param("depuis") LocalDateTime depuis);
 
 }

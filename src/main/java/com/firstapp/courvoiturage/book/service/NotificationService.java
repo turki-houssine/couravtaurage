@@ -24,7 +24,7 @@ public class NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final ReservationRepository reservationRepository;
-
+    private final BlacklistService blacklistService;
 
     public void creerNotification(Utilisateur destinataire, Trajet trajet, TypeNotification type, String message) {
         Notification notif = new Notification();
@@ -67,6 +67,13 @@ public class NotificationService {
             trajet = trajetRepository.findById(dto.getTrajetId()).orElse(null);
         }
 
+        // ✅ Blocage : si le conducteur du trajet est bloqué par le destinataire (ou inversement),
+        // on n'envoie pas la notification.
+        if (trajet != null && trajet.getConducteur() != null
+                && blacklistService.estBloqueDansUnSens(destinataire.getId(), trajet.getConducteur().getId())) {
+            throw new RuntimeException("Notification bloquée : relation dans la liste noire.");
+        }
+
         Notification notif = new Notification();
         notif.setDestinataire(destinataire);
         notif.setTrajet(trajet);
@@ -76,7 +83,6 @@ public class NotificationService {
         notif.setDateCreation(LocalDateTime.now());
 
         return notificationRepository.save(notif);
-
     }
     public Notification confirmerNotification(Long notificationId) {
         Notification notif = notificationRepository.findById(notificationId)
@@ -111,6 +117,12 @@ public class NotificationService {
                 }
 
                 Utilisateur passager = reservation.getPassager();
+
+                // ✅ on saute si blocage entre le passager et le conducteur du trajet
+                if (trajet.getConducteur() != null
+                        && blacklistService.estBloqueDansUnSens(passager.getId(), trajet.getConducteur().getId())) {
+                    continue;
+                }
 
                 Notification notif = new Notification();
                 notif.setDestinataire(passager);
@@ -149,6 +161,12 @@ public class NotificationService {
 
                 Utilisateur passager = reservation.getPassager();
 
+                // ✅ on saute si blocage entre le passager et le conducteur du trajet
+                if (trajet.getConducteur() != null
+                        && blacklistService.estBloqueDansUnSens(passager.getId(), trajet.getConducteur().getId())) {
+                    continue;
+                }
+
                 boolean dejaNotifie = notificationRepository
                         .existsByDestinataireIdAndTrajetIdAndType(
                                 passager.getId(),
@@ -173,6 +191,5 @@ public class NotificationService {
             }
         }
     }
-
 
 }

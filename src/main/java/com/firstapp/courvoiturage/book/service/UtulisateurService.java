@@ -287,38 +287,7 @@ public class UtulisateurService {
         });
     }
 
-    @Transactional
-    public void deleteById(Long id, boolean estSuperAdmin) {
-        Utilisateur u = utilisateurRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
 
-        if (!estSuperAdmin && u.getRole() != Role.USER) {
-            throw new SecurityException("Seul un SUPER_ADMIN peut supprimer un ADMIN ou un SUPER_ADMIN.");
-        }
-
-        notificationRepository.deleteByDestinataireId(id);
-        reservationRepository.deleteByPassagerId(id);
-        avisRepository.deleteByAuteurIdOrDestinataireId(id, id);
-        messageRepository.deleteByExpediteurIdOrDestinataireId(id, id);
-        demandeAmiRepository.deleteByExpediteurIdOrDestinataireId(id, id);
-
-        for (Utilisateur ami : new ArrayList<>(u.getAmis())) {
-            ami.getAmis().remove(u);
-            utilisateurRepository.save(ami);
-        }
-        u.getAmis().clear();
-
-        List<Utilisateur> tousUsers = utilisateurRepository.findAll();
-        for (Utilisateur autre : tousUsers) {
-            if (autre.getAmis().contains(u)) {
-                autre.getAmis().remove(u);
-                utilisateurRepository.save(autre);
-            }
-        }
-        utilisateurRepository.save(u);
-
-        utilisateurRepository.delete(u);
-    }
 
     public String renvoyerEmailVerification(String email) {
         Utilisateur u = utilisateurRepository.findByEmail(email)
@@ -420,6 +389,41 @@ public class UtulisateurService {
         );
 
         return "Email vérifié avec succès !";
+    }
+    @Transactional
+    public void deleteById(Long id, boolean estSuperAdmin) {
+        Utilisateur u = utilisateurRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable."));
+
+        // 👇 CORRECTION : un rôle null (compte non vérifié / ancien compte) est considéré comme USER
+        Role roleCible = (u.getRole() == null) ? Role.USER : u.getRole();
+
+        if (!estSuperAdmin && roleCible != Role.USER) {
+            throw new SecurityException("Seul un SUPER_ADMIN peut supprimer un ADMIN ou un SUPER_ADMIN.");
+        }
+
+        notificationRepository.deleteByDestinataireId(id);
+        reservationRepository.deleteByPassagerId(id);
+        avisRepository.deleteByAuteurIdOrDestinataireId(id, id);
+        messageRepository.deleteByExpediteurIdOrDestinataireId(id, id);
+        demandeAmiRepository.deleteByExpediteurIdOrDestinataireId(id, id);
+
+        for (Utilisateur ami : new ArrayList<>(u.getAmis())) {
+            ami.getAmis().remove(u);
+            utilisateurRepository.save(ami);
+        }
+        u.getAmis().clear();
+
+        List<Utilisateur> tousUsers = utilisateurRepository.findAll();
+        for (Utilisateur autre : tousUsers) {
+            if (autre.getAmis().contains(u)) {
+                autre.getAmis().remove(u);
+                utilisateurRepository.save(autre);
+            }
+        }
+        utilisateurRepository.save(u);
+
+        utilisateurRepository.delete(u);
     }
 
 }

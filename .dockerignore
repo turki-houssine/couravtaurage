@@ -1,0 +1,11 @@
+# Fichiers à NE PAS envoyer dans l'image Docker
+target/
+uploads/
+.idea/
+.git/
+*.iml
+.env
+HELP.md
+# Config locale (contient les mots de passe) : jamais dans l'image
+src/main/resources/application.properties
+src/main/resources/application-local.properties

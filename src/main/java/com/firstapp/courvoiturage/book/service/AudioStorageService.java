@@ -18,6 +18,16 @@ public class AudioStorageService {
     @Value("${app.audio.upload-dir:uploads/messages-vocaux}")
     private String uploadDir;
 
+    // "local" = disque du serveur (développement), "supabase" = Supabase Storage (production)
+    @Value("${app.storage.mode:local}")
+    private String modeStockage;
+
+    private final SupabaseStorageService supabaseStorageService;
+
+    public AudioStorageService(SupabaseStorageService supabaseStorageService) {
+        this.supabaseStorageService = supabaseStorageService;
+    }
+
     private static final List<String> EXTENSIONS_AUTORISEES = List.of("mp3", "wav", "m4a", "ogg", "webm", "aac");
     private static final long TAILLE_MAX_OCTETS = 10 * 1024 * 1024; // 10 Mo
 
@@ -37,16 +47,27 @@ public class AudioStorageService {
             throw new RuntimeException("Format audio non supporté. Formats acceptés : " + EXTENSIONS_AUTORISEES);
         }
 
+        String nomFichier = UUID.randomUUID() + "." + extension;
+
         try {
+            // Production : Supabase Storage → URL publique complète (https://...),
+            // lisible directement par la balise <audio> (Supabase gère le streaming "Range").
+            if ("supabase".equalsIgnoreCase(modeStockage)) {
+                return supabaseStorageService.envoyer(
+                        "messages-vocaux/" + nomFichier,
+                        fichier.getBytes(),
+                        contentTypeAudio(extension));
+            }
+
+            // Développement : disque local (comportement d'origine)
             Path dossier = Paths.get(uploadDir).toAbsolutePath().normalize();
             Files.createDirectories(dossier);
 
-            String nomFichier = UUID.randomUUID() + "." + extension;
             Path cible = dossier.resolve(nomFichier);
 
             Files.copy(fichier.getInputStream(), cible);
 
-            // URL relative servie par le contrôleur (voir mapping statique plus bas)
+            // URL relative servie par AudioController
             return "/api/audio/" + nomFichier;
 
         } catch (IOException e) {
@@ -60,6 +81,18 @@ public class AudioStorageService {
             throw new RuntimeException("Le fichier audio doit avoir une extension valide.");
         }
         return nomFichier.substring(index + 1);
+    }
+
+    private String contentTypeAudio(String extension) {
+        return switch (extension.toLowerCase()) {
+            case "webm" -> "audio/webm";
+            case "mp3" -> "audio/mpeg";
+            case "wav" -> "audio/wav";
+            case "m4a" -> "audio/mp4";
+            case "ogg" -> "audio/ogg";
+            case "aac" -> "audio/aac";
+            default -> "application/octet-stream";
+        };
     }
 
     public Path getCheminFichier(String nomFichier) {

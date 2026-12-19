@@ -1,6 +1,7 @@
 package com.firstapp.courvoiturage.book.config;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -23,6 +24,10 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtFilter jwtFilter;
+
+    // Origines Angular autorisées (voir app.cors.allowed-origins / CORS_ALLOWED_ORIGINS)
+    @Value("${app.cors.allowed-origins:http://localhost:4200}")
+    private List<String> originesAutorisees;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -63,7 +68,7 @@ public class SecurityConfig {
                                 "/user/statut-verification"
 
                         ).permitAll()
-
+                        .requestMatchers("/api/stats/page-vue").permitAll()
                         // 🆕 AJOUTÉ — Page Contact
                         // GET coordonnées = public (adresse/email/tel affichés sans être connecté)
                         .requestMatchers(HttpMethod.GET, "/api/contact/coordonnees").permitAll()
@@ -93,7 +98,7 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of("http://localhost:4200"));
+        configuration.setAllowedOriginPatterns(originesAutorisees.stream().map(String::trim).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
