@@ -8,7 +8,7 @@ qui lit toute sa configuration dans des **variables d'environnement**.
 |----------------|-----------------------------|-------------------------------------|
 | Base de données| MySQL `localhost:3306`      | Supabase (PostgreSQL)               |
 | Fichiers       | dossier `uploads/`          | Supabase Storage (bucket public)    |
-| Emails         | Gmail SMTP                  | API Brevo (Render bloque le SMTP)   |
+| Emails         | Gmail SMTP                  | API Gmail en HTTPS (Render bloque le SMTP) |
 | CORS / liens   | `http://localhost:4200`     | `CORS_ALLOWED_ORIGINS` / `FRONTEND_URL` |
 
 ---
@@ -29,11 +29,20 @@ qui lit toute sa configuration dans des **variables d'environnement**.
    - `SUPABASE_URL` = `https://abcdxyz.supabase.co`
    - `SUPABASE_SERVICE_KEY` = la clé **service_role** (secrète ! seulement dans Render/Koyeb, jamais dans Angular ni sur GitHub)
 
-## 2. Brevo (emails)
+## 2. API Gmail (emails)
 
-1. Crée un compte gratuit sur https://www.brevo.com
-2. **Senders, Domains & Dedicated IPs → Senders** : ajoute et vérifie ton adresse (ex. `turkihoussine58@gmail.com`).
-3. **SMTP & API → API Keys** : génère une clé → `BREVO_API_KEY`.
+1. https://console.cloud.google.com → crée un projet `courvoiturage`.
+2. **APIs & Services → Library** → cherche **Gmail API** → **Enable**.
+3. **Google Auth Platform / OAuth consent screen** → type **External** → nom `Courvoiturage`,
+   ton email → dans **Audience**, ajoute ton Gmail comme **Test user**, puis clique **Publish app**
+   (sinon le refresh token expire au bout de 7 jours).
+4. **Clients → Create client** → type **Web application** → URI de redirection autorisée :
+   `https://developers.google.com/oauthplayground` → note le **Client ID** et le **Client secret**.
+5. https://developers.google.com/oauthplayground → ⚙️ (en haut à droite) → coche
+   **Use your own OAuth credentials** → colle Client ID / Client secret.
+6. À gauche, dans le champ en bas, saisis `https://www.googleapis.com/auth/gmail.send`
+   → **Authorize APIs** → connecte-toi avec ton Gmail → accepte (« Advanced → Go to… » si avertissement).
+7. **Exchange authorization code for tokens** → copie le **Refresh token** → `GMAIL_REFRESH_TOKEN`.
 
 ## 3. GitHub
 
@@ -70,8 +79,10 @@ déjà dans `.gitignore` : il ne sera **pas** envoyé. Vérifie avec `git status
 | `SUPABASE_URL` | ✅ | `https://abcdxyz.supabase.co` |
 | `SUPABASE_SERVICE_KEY` | ✅ | clé service_role |
 | `SUPABASE_BUCKET` | | `courvoiturage` (par défaut) |
-| `BREVO_API_KEY` | ✅ | clé API Brevo |
-| `MAIL_FROM` | ✅ | adresse vérifiée dans Brevo |
+| `GMAIL_CLIENT_ID` | ✅ | Client ID OAuth Google |
+| `GMAIL_CLIENT_SECRET` | ✅ | Client secret OAuth Google |
+| `GMAIL_REFRESH_TOKEN` | ✅ | refresh token (OAuth Playground) |
+| `MAIL_FROM` | | `tirkihoussel@gmail.com` (le Gmail autorisé) |
 | `MAIL_FROM_NAME` | | `Covoiturage` |
 | `SUPPORT_EMAIL` | | email qui reçoit les messages de contact |
 | `FRONTEND_URL` | ✅ | `https://courvoiturage.vercel.app` (liens des emails) |

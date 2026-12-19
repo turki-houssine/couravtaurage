@@ -50,11 +50,9 @@ public class SupabaseStorageService {
     public String envoyer(String chemin, byte[] contenu, String contentType) throws IOException {
         verifierConfiguration();
 
-        HttpRequest requete = HttpRequest.newBuilder()
+        HttpRequest requete = authentifier(HttpRequest.newBuilder())
                 .uri(URI.create(base() + "/storage/v1/object/" + bucket + "/" + chemin))
                 .timeout(Duration.ofSeconds(60))
-                .header("Authorization", "Bearer " + serviceKey)
-                .header("apikey", serviceKey)
                 .header("Content-Type", contentType != null ? contentType : "application/octet-stream")
                 .header("x-upsert", "true")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(contenu))
@@ -83,11 +81,9 @@ public class SupabaseStorageService {
         String chemin = extraireChemin(urlOuChemin);
         if (chemin == null) return; // pas un fichier de notre bucket (ex. ancienne photo locale)
 
-        HttpRequest requete = HttpRequest.newBuilder()
+        HttpRequest requete = authentifier(HttpRequest.newBuilder())
                 .uri(URI.create(base() + "/storage/v1/object/" + bucket + "/" + chemin))
                 .timeout(Duration.ofSeconds(20))
-                .header("Authorization", "Bearer " + serviceKey)
-                .header("apikey", serviceKey)
                 .DELETE()
                 .build();
         try {
@@ -128,6 +124,20 @@ public class SupabaseStorageService {
             throw new IllegalStateException(
                     "Supabase Storage n'est pas configuré : définissez SUPABASE_URL et SUPABASE_SERVICE_KEY.");
         }
+    }
+
+    /**
+     * Ajoute les en-têtes d'authentification Supabase.
+     * - Ancienne clé "service_role" (JWT, commence par "eyJ") : apikey + Authorization: Bearer.
+     * - Nouvelle clé secrète ("sb_secret_...") : uniquement l'en-tête apikey.
+     */
+    private HttpRequest.Builder authentifier(HttpRequest.Builder builder) {
+        String cle = serviceKey.trim();
+        builder.header("apikey", cle);
+        if (cle.startsWith("eyJ")) {
+            builder.header("Authorization", "Bearer " + cle);
+        }
+        return builder;
     }
 
     private String base() {
