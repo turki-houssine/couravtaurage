@@ -87,6 +87,29 @@ public class ReservationController {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
     }
+    // 🔁 Réserver plusieurs dates d'un trajet régulier (ou toutes : abonnement)
+    @lombok.Data
+    public static class ReservationSerieRequete {
+        private Long passagerId;
+        private String serieId;
+        private java.util.List<Long> trajetIds;
+        private boolean toutesLesDates;
+        private int nombrePlaces = 1;
+    }
+
+    @PostMapping("/serie")
+    public ResponseEntity<?> reserverSerie(@RequestBody ReservationSerieRequete r) {
+        try {
+            if (!utilisateurCourant.get().getId().equals(r.getPassagerId())) {
+                return ResponseEntity.status(403).body(new ErrorResponse("Action non autorisée."));
+            }
+            return ResponseEntity.ok(reservationService.reserverSerie(
+                    r.getPassagerId(), r.getSerieId(), r.getTrajetIds(), r.isToutesLesDates(), r.getNombrePlaces()));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
     // ↩️ Annulation par le passager (en attente ou confirmée, avant le départ)
     @PostMapping("/passager/{passagerId}/{reservationId}/annuler")
     public ResponseEntity<?> annulerParPassager(@PathVariable Long passagerId, @PathVariable Long reservationId) {

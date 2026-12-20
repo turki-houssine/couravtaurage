@@ -26,6 +26,9 @@ public interface ReservationRepository extends JpaRepository<Reservation,Long> {
     long countByPassagerIdAndStatut(Long passagerId, StatutReservation statut);
     long countByStatut(StatutReservation statut);
 
+    // 🔁 Toutes les réservations d'un même abonnement
+    java.util.List<Reservation> findByAbonnementId(String abonnementId);
+
     // 📊 Statistiques admin
     @org.springframework.data.jpa.repository.Query("SELECT CAST(r.dateReservation AS LocalDate), COUNT(r) FROM Reservation r " +
             "WHERE r.dateReservation >= :depuis " +

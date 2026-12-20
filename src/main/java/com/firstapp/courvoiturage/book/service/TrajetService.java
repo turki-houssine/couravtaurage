@@ -419,6 +419,13 @@ public class TrajetService {
         return trajetRepository.save(trajet);
     }
 
+    /** 🔁 Prochaines dates d'un trajet régulier (heure tunisienne). */
+    public List<TrajetDto> getSerie(String serieId) {
+        return trajetRepository.findBySerieIdAndDateDepartAfterOrderByDateDepartAsc(
+                        serieId, java.time.LocalDateTime.now(java.time.ZoneId.of("Africa/Tunis")))
+                .stream().map(this::toDTO).toList();
+    }
+
     public TrajetDto getTrajetByIdDto(Long id) {
         Trajet trajet = getTrajetById(id);
         return toDTO(trajet);

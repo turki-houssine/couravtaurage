@@ -38,4 +38,7 @@ public class ReservationDto {
     private Integer avisNote;
     private String avisCommentaire;
     private Integer nombrePassagers;
-}
+
+    // 🔁 Abonnement (plusieurs dates d'un trajet régulier réservées ensemble)
+    private String abonnementId;
+}

@@ -104,8 +104,10 @@ private final GroupeService groupeService;
                 .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
 
         Trajet trajet = reservation.getTrajet();
-        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
-        trajetRepository.save(trajet);
+        if (reservation.getStatut() == StatutReservation.CONFIRME) {
+            trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+            trajetRepository.save(trajet);
+        }
 
         notificationRepository.deleteByReservationIdAndType(reservationId, TypeNotification.RESERVATION_DEMANDE);
 
@@ -116,6 +118,17 @@ private final GroupeService groupeService;
     public Reservation confirmerReservation(Long reservationId) {
         Reservation reservation = reservationRepository.findById(reservationId)
                 .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+        // 🔁 Abonnement : on confirme aussi les autres dates encore en attente (s'il reste de la place)
+        for (Reservation autre : autresDatesEnAttente(reservation)) {
+            Trajet t = autre.getTrajet();
+            if (t.getPlacesDisponibles() < autre.getNombrePlaces()) continue;
+            autre.setStatut(StatutReservation.CONFIRME);
+            reservationRepository.save(autre);
+            t.setPlacesDisponibles(t.getPlacesDisponibles() - autre.getNombrePlaces());
+            if (t.getPlacesDisponibles() == 0) t.setStatut(StatutTrajet.COMPLET);
+            trajetRepository.save(t);
+            groupeService.ajouterMembre(t.getId(), autre.getPassager().getId());
+        }
 
         reservation.setStatut(StatutReservation.CONFIRME);
         Reservation saved = reservationRepository.save(reservation);
@@ -158,10 +171,19 @@ private final GroupeService groupeService;
     public Reservation refuserReservation(Long reservationId) {
         Reservation reservation = reservationRepository.findById(reservationId)
                 .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+        // 🔁 Abonnement : les autres dates en attente sont refusées aussi (elles n'avaient pas encore pris de place)
+        for (Reservation autre : autresDatesEnAttente(reservation)) {
+            autre.setStatut(StatutReservation.ANNULE);
+            reservationRepository.save(autre);
+        }
 
         Trajet trajet = reservation.getTrajet();
-        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
-        trajetRepository.save(trajet);
+        // Une demande en attente n'avait pas encore pris de place : on ne rend des places que si elle était confirmée
+        if (reservation.getStatut() == StatutReservation.CONFIRME) {
+            trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+            if (trajet.getStatut() == StatutTrajet.COMPLET) trajet.setStatut(StatutTrajet.DISPONIBLE);
+            trajetRepository.save(trajet);
+        }
 
         reservation.setStatut(StatutReservation.ANNULE);
         reservationRepository.save(reservation);
@@ -223,7 +245,8 @@ private final GroupeService groupeService;
                 .prix(r.getPrix())
                 .conducteurId(conducteur != null ? conducteur.getId() : null)
                 .conducteurNom(conducteur != null ? conducteur.getNom() : null)
-                .conducteurPrenom(conducteur != null ? conducteur.getPrenom() : null);
+                .conducteurPrenom(conducteur != null ? conducteur.getPrenom() : null)
+                .abonnementId(r.getAbonnementId());
 
         // 👇 AJOUTÉ — cherche l'avis existant écrit par ce passager, sur ce conducteur, pour ce trajet
         if (r.getStatut() == StatutReservation.TERMINE && trajet != null && conducteur != null) {
@@ -373,6 +396,7 @@ private final GroupeService groupeService;
 
         // La place redevient disponible
         trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+        if (trajet.getStatut() == StatutTrajet.COMPLET) trajet.setStatut(StatutTrajet.DISPONIBLE);
         trajetRepository.save(trajet);
         reservation.setStatut(StatutReservation.ANNULE);
         reservationRepository.save(reservation);
@@ -387,5 +411,98 @@ private final GroupeService groupeService;
                             + " place(s)) pour " + trajet.getVilleDepart() + " → " + trajet.getVilleArrivee()
                             + ". La place est de nouveau disponible.");
         }
+    }
+
+    private static final java.time.ZoneId TUNIS = java.time.ZoneId.of("Africa/Tunis");
+    private static final java.time.format.DateTimeFormatter JOUR =
+            java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.FRENCH);
+
+    /**
+     * 🔁 Le passager réserve plusieurs dates d'un trajet régulier (ou toutes : « abonnement »).
+     * Une seule demande est envoyée au conducteur ; en la confirmant, il confirme toutes les dates.
+     */
+    @Transactional
+    public java.util.Map<String, Object> reserverSerie(Long passagerId, String serieId, java.util.List<Long> trajetIds,
+                                                       boolean toutesLesDates, int nombrePlaces) {
+        if (serieId == null || serieId.isBlank()) throw new RuntimeException("Trajet régulier introuvable.");
+        if (nombrePlaces < 1) throw new RuntimeException("Nombre de places invalide.");
+        Utilisateur passager = utilisateurRepository.findById(passagerId)
+                .orElseThrow(() -> new RuntimeException("Utilisateur introuvable"));
+
+        java.util.List<Trajet> dates = trajetRepository
+                .findBySerieIdAndDateDepartAfterOrderByDateDepartAsc(serieId, LocalDateTime.now(TUNIS));
+        if (!toutesLesDates) {
+            java.util.Set<Long> choisis = new java.util.HashSet<>(trajetIds == null ? java.util.List.of() : trajetIds);
+            dates = dates.stream().filter(t -> choisis.contains(t.getId())).toList();
+        }
+        if (dates.isEmpty()) throw new RuntimeException("Choisissez au moins une date à venir.");
+
+        String abonnementId = java.util.UUID.randomUUID().toString();
+        java.util.List<String> reservees = new java.util.ArrayList<>();
+        java.util.List<String> refusees = new java.util.ArrayList<>();
+        Reservation premiere = null;
+        BigDecimal total = BigDecimal.ZERO;
+
+        for (Trajet t : dates) {
+            String jour = t.getDateDepart().format(JOUR);
+            if (t.getConducteur() != null && t.getConducteur().getId().equals(passagerId)) {
+                refusees.add(jour + " (votre propre trajet)");
+                continue;
+            }
+            if (t.getPlacesDisponibles() < nombrePlaces) {
+                refusees.add(jour + " (complet)");
+                continue;
+            }
+            if (Boolean.TRUE.equals(t.getFemmesUniquement()) && passager.getGenre() != Genre.FEMME) {
+                throw new RuntimeException("Ce trajet est réservé aux femmes.");
+            }
+            BigDecimal prix = (t.getPrixParPlace() == null ? BigDecimal.ZERO : t.getPrixParPlace())
+                    .multiply(BigDecimal.valueOf(nombrePlaces));
+            Reservation r = new Reservation();
+            r.setPassager(passager);
+            r.setTrajet(t);
+            r.setNombrePlaces(nombrePlaces);
+            r.setStatut(StatutReservation.EN_ATTENTE);
+            r.setDateReservation(LocalDateTime.now());
+            r.setPrix(prix);
+            r.setAbonnementId(abonnementId);
+            r = reservationRepository.save(r);
+            if (premiere == null) premiere = r;
+            total = total.add(prix);
+            reservees.add(jour);
+        }
+        if (premiere == null) throw new RuntimeException("Aucune des dates choisies n'est disponible.");
+
+        // Une seule demande pour le conducteur
+        Trajet t0 = premiere.getTrajet();
+        if (t0.getConducteur() != null) {
+            Notification notif = new Notification();
+            notif.setDestinataire(t0.getConducteur());
+            notif.setTrajet(t0);
+            notif.setReservationId(premiere.getId());
+            notif.setType(TypeNotification.RESERVATION_DEMANDE);
+            notif.setMessage("🔁 " + passager.getPrenom() + " " + passager.getNom() + " demande " + nombrePlaces
+                    + " place(s) pour " + reservees.size() + " date(s) de votre trajet régulier "
+                    + t0.getVilleDepart() + " → " + t0.getVilleArrivee() + " : " + String.join(", ", reservees)
+                    + " (" + total + " DT au total). Confirmer acceptera toutes ces dates.");
+            notif.setLu(false);
+            notif.setDateCreation(LocalDateTime.now());
+            notificationRepository.save(notif);
+        }
+
+        java.util.Map<String, Object> res = new java.util.LinkedHashMap<>();
+        res.put("abonnementId", abonnementId);
+        res.put("datesReservees", reservees);
+        res.put("datesRefusees", refusees);
+        res.put("total", total);
+        return res;
+    }
+
+    /** Les autres réservations du même abonnement (sans celle donnée), encore en attente. */
+    private java.util.List<Reservation> autresDatesEnAttente(Reservation r) {
+        if (r.getAbonnementId() == null) return java.util.List.of();
+        return reservationRepository.findByAbonnementId(r.getAbonnementId()).stream()
+                .filter(x -> !x.getId().equals(r.getId()) && x.getStatut() == StatutReservation.EN_ATTENTE)
+                .toList();
     }
 }

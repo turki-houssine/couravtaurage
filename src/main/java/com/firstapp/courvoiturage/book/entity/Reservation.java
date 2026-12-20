@@ -29,4 +29,8 @@ public class Reservation {
     private boolean avisDemande = false;
     private boolean annulePourNonReponse;
     private BigDecimal prix;
+
+    // 🔁 Abonnement : même identifiant pour toutes les dates réservées ensemble
+    @jakarta.persistence.Column(length = 40)
+    private String abonnementId;
 }

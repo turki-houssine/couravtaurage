@@ -32,6 +32,12 @@ public class TrajetController {
 
 
     // 🎯 GET http://localhost:8082/trajets
+    // 🔁 Les prochaines dates d'un trajet régulier
+    @GetMapping("/serie/{serieId}")
+    public List<TrajetDto> getSerie(@PathVariable String serieId) {
+        return trajetService.getSerie(serieId);
+    }
+
     @GetMapping
     public List<TrajetDto> getAll(@RequestParam(required = false) Long excludeConducteurId) {
         return trajetService.getAllTrajetsDto(excludeConducteurId);
@@ -148,4 +154,4 @@ public class TrajetController {
                 dateMin, dateMax, heureMin, heureMax,
                 noteMin, prixMax, placesMin, excludeConducteurId);
     }
-}
+}
