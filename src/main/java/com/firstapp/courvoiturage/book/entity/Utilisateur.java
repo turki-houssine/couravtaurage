@@ -74,6 +74,15 @@ public class Utilisateur {
     private Double noteMoyenne = 0.0;
     private int nombreAvis = 0; // utile pour le calcul incrémental
     private int nombreTrajets = 0; //
+
+    // ↩️ Réservations confirmées annulées par cet utilisateur (affiché sur le profil, pour la confiance)
+    private Integer nombreAnnulations = 0;
+
+    // 🎁 Parrainage : code personnel et parrain éventuel
+    @Column(unique = true, length = 12)
+    private String codeParrainage;
+    private Long parrainId;
+    private Integer nombreFilleuls = 0;
     @Enumerated(EnumType.STRING)
     private Role role = Role.USER;
     private String tokenVerification;
@@ -99,4 +108,4 @@ public class Utilisateur {
         this.compteDesactive= true;
     }
 
-}
+}

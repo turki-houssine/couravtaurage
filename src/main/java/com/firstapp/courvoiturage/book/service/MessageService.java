@@ -72,7 +72,7 @@ public class MessageService {
                 destinataire,
                 null,
                 TypeNotification.NOUVEAU_MESSAGE,
-                expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message : " + dto.getContenu()
+                "💬 " + expediteur.getPrenom() + " " + expediteur.getNom() + " : " + dto.getContenu()
         );
 
         return publier(toDto(saved));
@@ -336,7 +336,10 @@ public class MessageService {
                 destinataire,
                 null,
                 TypeNotification.NOUVEAU_MESSAGE,
-                expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message vocal"
+                "🎤 " + expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé un message vocal"
+                        + (dureeAudio != null && dureeAudio > 0
+                        ? String.format(" (%d:%02d)", dureeAudio / 60, dureeAudio % 60) : "")
+                        + ". Touchez pour l'écouter."
         );
 
         return publier(toDto(saved));
@@ -382,8 +385,8 @@ public class MessageService {
                 destinataire,
                 null,
                 TypeNotification.NOUVEAU_MESSAGE,
-                expediteur.getPrenom() + " " + expediteur.getNom() + " vous a envoyé "
-                        + (type == TypeMessage.IMAGE ? "une photo" : "une vidéo")
+                (type == TypeMessage.IMAGE ? "📷 " : "🎬 ") + expediteur.getPrenom() + " " + expediteur.getNom()
+                        + " vous a envoyé " + (type == TypeMessage.IMAGE ? "une photo" : "une vidéo")
         );
 
         return publier(toDto(saved));

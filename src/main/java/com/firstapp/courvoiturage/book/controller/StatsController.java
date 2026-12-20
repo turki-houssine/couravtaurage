@@ -29,6 +29,7 @@ public class StatsController {
     private final UtilisateurRepository utilisateurRepository;
     private final TrajetRepository trajetRepository;
     private final ReservationRepository reservationRepository;
+    private final com.firstapp.courvoiturage.book.service.SignalementService signalementService;
 
     @PostMapping("/page-vue")
     public ResponseEntity<Void> enregistrer(@RequestBody Map<String, String> body,
@@ -62,6 +63,12 @@ public class StatsController {
         r.put("pagesPlusVisitees", versListe(pageVueRepository.pagesPlusVisitees(), "page"));
         r.put("visitesParJour", versListe(pageVueRepository.visitesParJour(depuis), "jour"));
         r.put("trajetsParJour", versListe(trajetRepository.trajetsParJour(depuis), "jour"));
+        // 📊 Croissance de l'app
+        r.put("inscriptionsParJour", versListe(utilisateurRepository.inscriptionsParJour(depuis.toLocalDate()), "jour"));
+        r.put("reservationsParJour", versListe(reservationRepository.reservationsParJour(depuis), "jour"));
+        r.put("reservationsConfirmees", reservationRepository.countByStatut(StatutReservation.CONFIRME));
+        r.put("inscrits7Jours", utilisateurRepository.countByDateInscriptionAfter(java.time.LocalDate.now().minusDays(7)));
+        r.put("signalementsEnAttente", signalementService.enAttente());
         return r;
     }
 
@@ -76,4 +83,4 @@ public class StatsController {
         }
         return out;
     }
-}
+}

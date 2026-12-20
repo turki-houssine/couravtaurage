@@ -24,6 +24,7 @@ private final GroupeService groupeService;
     private final UtilisateurRepository utilisateurRepository;
     private final NotificationRepository notificationRepository;
     private final TrajetService trajetService;
+    private final NotificationService notificationService;
     @Transactional
     public Reservation createReservation(Long passagerId, Long trajetId, int nombrePlaces,
                                          Double latDepartPassager, Double lngDepartPassager,
@@ -344,4 +345,47 @@ private final GroupeService groupeService;
 
         reservationRepository.delete(reservation);
     }
-}
+
+    /**
+     * ↩️ Le passager annule une réservation (en attente OU confirmée, avant le départ).
+     * La place est libérée tout de suite et le conducteur est prévenu.
+     * Une réservation confirmée annulée compte dans le nombre d'annulations du passager.
+     */
+    @Transactional
+    public void annulerParPassager(Long passagerId, Long reservationId) {
+        Reservation reservation = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+        if (!reservation.getPassager().getId().equals(passagerId)) {
+            throw new RuntimeException("Cette réservation ne vous appartient pas.");
+        }
+        Trajet trajet = reservation.getTrajet();
+        if (reservation.getStatut() == StatutReservation.EN_ATTENTE) {
+            annulerReservationEnAttenteParPassager(passagerId, reservationId);
+            return;
+        }
+        if (reservation.getStatut() != StatutReservation.CONFIRME) {
+            throw new RuntimeException("Cette réservation ne peut plus être annulée.");
+        }
+        if (trajet.getDateDepart() != null && trajet.getDateDepart().isBefore(
+                LocalDateTime.now(java.time.ZoneId.of("Africa/Tunis")))) {
+            throw new RuntimeException("Le trajet a déjà commencé.");
+        }
+
+        // La place redevient disponible
+        trajet.setPlacesDisponibles(trajet.getPlacesDisponibles() + reservation.getNombrePlaces());
+        trajetRepository.save(trajet);
+        reservation.setStatut(StatutReservation.ANNULE);
+        reservationRepository.save(reservation);
+
+        Utilisateur passager = reservation.getPassager();
+        passager.setNombreAnnulations((passager.getNombreAnnulations() == null ? 0 : passager.getNombreAnnulations()) + 1);
+        utilisateurRepository.save(passager);
+
+        if (trajet.getConducteur() != null) {
+            notificationService.creerNotification(trajet.getConducteur(), trajet, TypeNotification.RESERVATION_ANNULEE,
+                    "↩️ " + passager.getPrenom() + " a annulé sa réservation (" + reservation.getNombrePlaces()
+                            + " place(s)) pour " + trajet.getVilleDepart() + " → " + trajet.getVilleArrivee()
+                            + ". La place est de nouveau disponible.");
+        }
+    }
+}

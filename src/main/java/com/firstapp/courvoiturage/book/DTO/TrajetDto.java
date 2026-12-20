@@ -44,4 +44,11 @@ public class TrajetDto {
     private Integer conducteurNombreTrajets;
     private java.util.List<String> badgesConducteur;
 
+    private String lieuRendezVous;
+    private Double latRendezVous;
+    private Double lngRendezVous;
+    private java.math.BigDecimal peageParPassager;
+    private Boolean etudiant;
+    private String conducteurNiveau;
+
 }

@@ -40,6 +40,8 @@ public class Utulisateurmapper {
                 .nombreAvisConducteur(u.getNombreAvisConducteur())
                 .nombreTrajets(u.getNombreTrajets())
                 .nombrePassagers(nombrePassagers)
+                .nombreAnnulations(u.getNombreAnnulations() == null ? 0 : u.getNombreAnnulations())
+                .nombreFilleuls(u.getNombreFilleuls() == null ? 0 : u.getNombreFilleuls())
                 .build();
     }
 
@@ -95,4 +97,4 @@ public class Utulisateurmapper {
         dto.setNombreTrajets(u.getNombreTrajets());
         return dto;
     }
-}
+}

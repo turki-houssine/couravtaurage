@@ -90,6 +90,13 @@ public class TrajetService {
         Trajet trajet = new Trajet();
         trajet.setFemmesUniquement(Boolean.TRUE.equals(dto.getFemmesUniquement()));
         trajet.setSerieId(serieId);
+        trajet.setLieuRendezVous(dto.getLieuRendezVous() == null || dto.getLieuRendezVous().isBlank()
+                ? null : dto.getLieuRendezVous().trim());
+        trajet.setLatRendezVous(dto.getLatRendezVous());
+        trajet.setLngRendezVous(dto.getLngRendezVous());
+        trajet.setPeageParPassager(dto.getPeageParPassager() != null && dto.getPeageParPassager().signum() > 0
+                ? dto.getPeageParPassager() : null);
+        trajet.setEtudiant(Boolean.TRUE.equals(dto.getEtudiant()));
         trajet.setVilleDepart(dto.getVilleDepart());
         trajet.setLatDepart(dto.getLatDepart());
         trajet.setLngDepart(dto.getLngDepart());
@@ -156,7 +163,25 @@ public class TrajetService {
                 .conducteurVerifie(conducteur != null && conducteur.isEstVerifie())
                 .conducteurNombreTrajets(conducteur != null ? conducteur.getNombreTrajets() : 0)
                 .badgesConducteur(badges(conducteur))
+                .lieuRendezVous(t.getLieuRendezVous())
+                .latRendezVous(t.getLatRendezVous())
+                .lngRendezVous(t.getLngRendezVous())
+                .peageParPassager(t.getPeageParPassager())
+                .etudiant(Boolean.TRUE.equals(t.getEtudiant()))
+                .conducteurNiveau(niveau(conducteur))
                 .build();
+    }
+
+    /** 🏅 Niveau du conducteur selon ses trajets et ses avis. */
+    public static String niveau(Utilisateur u) {
+        if (u == null) return "DEBUTANT";
+        int trajets = u.getNombreTrajets();
+        int avis = u.getNombreAvisConducteur() != null ? u.getNombreAvisConducteur() : 0;
+        double note = u.getNoteMoyenneConducteur() != null ? u.getNoteMoyenneConducteur() : 0;
+        if (trajets >= 30 && avis >= 10 && note >= 4.6) return "AMBASSADEUR";
+        if (trajets >= 10 && avis >= 3 && note >= 4.2) return "CONFIRME";
+        if (trajets >= 3) return "REGULIER";
+        return "DEBUTANT";
     }
 
     /** 🤝 Badges de confiance affichés à côté du conducteur. */

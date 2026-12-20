@@ -38,6 +38,18 @@ public class Trajet {
     @Column(length = 40)
     private String serieId;
 
+    // 📍 Lieu de rendez-vous précis (« devant la station Agil ») + position sur la carte
+    @Column(length = 200)
+    private String lieuRendezVous;
+    private Double latRendezVous;
+    private Double lngRendezVous;
+
+    // 🛣️ Péage par passager (DT), si le trajet passe par l'autoroute
+    private java.math.BigDecimal peageParPassager;
+
+    // 🎓 Trajet pour étudiants (vers une université / un ISET)
+    private Boolean etudiant = false;
+
     @ManyToOne
     @JoinColumn(name = "conducteur_id")
     private Utilisateur conducteur;

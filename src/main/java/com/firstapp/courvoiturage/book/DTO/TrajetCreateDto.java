@@ -28,5 +28,12 @@ public class TrajetCreateDto {
     // 🔁 Trajet régulier : jours de la semaine (1 = lundi … 7 = dimanche) et nombre de semaines
     private java.util.List<Integer> repetitionJours;
     private Integer repetitionSemaines;
+
+    // 📍 Rendez-vous, 🛣️ péage, 🎓 étudiants
+    private String lieuRendezVous;
+    private Double latRendezVous;
+    private Double lngRendezVous;
+    private java.math.BigDecimal peageParPassager;
+    private Boolean etudiant;
     
 }

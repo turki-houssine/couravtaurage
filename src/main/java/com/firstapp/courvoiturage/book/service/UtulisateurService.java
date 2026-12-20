@@ -68,7 +68,21 @@ public class UtulisateurService {
         u.setTokenVerificationExpiration(LocalDateTime.now().plusHours(24));
         u.setEstVerifie(false);
 
+        // 🎁 Parrainage : on relie le nouveau compte à son parrain
+        Utilisateur parrain = null;
+        if (dto.getCodeParrain() != null && !dto.getCodeParrain().isBlank()) {
+            parrain = utilisateurRepository.findByCodeParrainage(dto.getCodeParrain().trim().toUpperCase()).orElse(null);
+            if (parrain != null) u.setParrainId(parrain.getId());
+        }
+
         utilisateurRepository.save(u);
+
+        if (parrain != null) {
+            parrain.setNombreFilleuls((parrain.getNombreFilleuls() == null ? 0 : parrain.getNombreFilleuls()) + 1);
+            utilisateurRepository.save(parrain);
+            notificationService.creerNotification(parrain, null, TypeNotification.PARRAINAGE,
+                    "🎁 " + u.getPrenom() + " s'est inscrit grâce à votre lien. Merci de faire connaître Courvoiturage !");
+        }
 
         emailService.envoyerEmailVerification(u.getEmail(), token);
 

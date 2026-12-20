@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.*;
 public class ReservationController {
 
     @Autowired
+    private com.firstapp.courvoiturage.book.service.UtilisateurCourantService utilisateurCourant;
+
+    @Autowired
     private ReservationService reservationService;
 
     @PostMapping
@@ -84,6 +87,20 @@ public class ReservationController {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
     }
+    // ↩️ Annulation par le passager (en attente ou confirmée, avant le départ)
+    @PostMapping("/passager/{passagerId}/{reservationId}/annuler")
+    public ResponseEntity<?> annulerParPassager(@PathVariable Long passagerId, @PathVariable Long reservationId) {
+        try {
+            if (!utilisateurCourant.get().getId().equals(passagerId)) {
+                return ResponseEntity.status(403).body(new ErrorResponse("Action non autorisée."));
+            }
+            reservationService.annulerParPassager(passagerId, reservationId);
+            return ResponseEntity.ok(java.util.Map.of("ok", true));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
     @GetMapping("/passager/{passagerId}")
     public ResponseEntity<?> getByPassager(@PathVariable Long passagerId) {
         try {
@@ -92,4 +109,4 @@ public class ReservationController {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
     }
-}
+}

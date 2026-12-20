@@ -19,6 +19,16 @@ public interface UtilisateurRepository  extends JpaRepository<Utilisateur,Long> 
     @Query("SELECT u FROM Utilisateur u JOIN u.amis a WHERE a.id = :userId")
     List<Utilisateur> findAmisInverse(@Param("userId") Long userId);
     Optional<Utilisateur> findByTokenVerification(String token);
+
+    // 📊 Statistiques admin
+    @org.springframework.data.jpa.repository.Query("SELECT u.dateInscription, COUNT(u) FROM Utilisateur u " +
+            "WHERE u.dateInscription >= :depuis GROUP BY u.dateInscription ORDER BY u.dateInscription")
+    java.util.List<Object[]> inscriptionsParJour(@org.springframework.data.repository.query.Param("depuis") java.time.LocalDate depuis);
+
+    long countByDateInscriptionAfter(java.time.LocalDate date);
+
+    // 🎁 Parrainage
+    Optional<Utilisateur> findByCodeParrainage(String codeParrainage);
     void deleteById(Long id);
     Optional<Utilisateur> findByResetPasswordToken(String token);
 

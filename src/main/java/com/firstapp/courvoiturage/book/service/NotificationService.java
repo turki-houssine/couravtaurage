@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 @Service
@@ -39,7 +40,10 @@ public class NotificationService {
 
         // 🔔 Notification push sur le téléphone (seulement si l'app n'est pas ouverte)
         if (destinataire != null) {
-            String url = type == TypeNotification.NOUVEAU_MESSAGE ? "/messanger" : "/home";
+            // Un toucher sur la notification ouvre directement le trajet concerné
+            String url = type == TypeNotification.NOUVEAU_MESSAGE ? "/messanger"
+                    : trajet != null && trajet.getId() != null ? "/home?trajet=" + trajet.getId()
+                    : "/home";
             webPushService.envoyerSiHorsLigne(destinataire.getId(), "Courvoiturage", message, url);
         }
     }
@@ -110,9 +114,12 @@ public class NotificationService {
         }
         notificationRepository.deleteById(notificationId);
     }
-    @Scheduled(cron = "0 0 7 * * *")
+    /** Les horaires des trajets sont saisis en heure tunisienne ; le serveur, lui, tourne en UTC. */
+    private static final ZoneId TUNIS = ZoneId.of("Africa/Tunis");
+
+    @Scheduled(cron = "0 0 7 * * *", zone = "Africa/Tunis")
     public void notifierTrajetsAujourdhui() {
-        LocalDate aujourdHui = LocalDate.now();
+        LocalDate aujourdHui = LocalDate.now(TUNIS);
         LocalDateTime debutJournee = aujourdHui.atStartOfDay();
         LocalDateTime finJournee = aujourdHui.atTime(23, 59, 59);
 
@@ -122,7 +129,7 @@ public class NotificationService {
             List<Reservation> reservations = reservationRepository.findByTrajetId(trajet.getId());
 
             for (Reservation reservation : reservations) {
-                if (!"CONFIRME".equals(reservation.getStatut())) {
+                if (reservation.getStatut() != StatutReservation.CONFIRME) {
                     continue;
                 }
 
@@ -134,16 +141,11 @@ public class NotificationService {
                     continue;
                 }
 
-                Notification notif = new Notification();
-                notif.setDestinataire(passager);
-                notif.setTrajet(trajet);
-                notif.setType(TypeNotification.TRAJET_AUJOURD_HUI);
-                notif.setMessage("Votre trajet " + trajet.getVilleDepart() + " → " + trajet.getVilleArrivee()
-                        + " est prévu aujourd'hui.");
-                notif.setLu(false);
-                notif.setDateCreation(LocalDateTime.now());
-
-                notificationRepository.save(notif);
+                String heure = trajet.getDateDepart() != null
+                        ? " à " + trajet.getDateDepart().toLocalTime().toString().substring(0, 5) : "";
+                creerNotification(passager, trajet, TypeNotification.TRAJET_AUJOURD_HUI,
+                        "🚗 Aujourd'hui" + heure + " : votre trajet " + trajet.getVilleDepart()
+                                + " → " + trajet.getVilleArrivee() + lieuRdv(trajet) + ".");
             }
         }
     }
@@ -151,10 +153,49 @@ public class NotificationService {
         notifierTrajetsAujourdhui();
     }
 
+    /**
+     * ⏰ Rappel 1 h avant le départ (toutes les 10 minutes) :
+     * aux passagers confirmés (avec lieu de rendez-vous et téléphone du conducteur) et au conducteur.
+     */
+    @Scheduled(cron = "0 */10 * * * *", zone = "Africa/Tunis")
+    @Transactional
+    public void rappelUneHeureAvant() {
+        LocalDateTime maintenant = LocalDateTime.now(TUNIS);
+        List<Trajet> trajets = trajetRepository.findByDateDepartBetween(maintenant.plusMinutes(50), maintenant.plusMinutes(60));
+        for (Trajet trajet : trajets) {
+            Utilisateur conducteur = trajet.getConducteur();
+            String itineraire = trajet.getVilleDepart() + " → " + trajet.getVilleArrivee();
+            String heure = trajet.getDateDepart().toLocalTime().toString().substring(0, 5);
+            int passagers = 0;
+            for (Reservation reservation : reservationRepository.findByTrajetId(trajet.getId())) {
+                if (reservation.getStatut() != StatutReservation.CONFIRME) continue;
+                Utilisateur passager = reservation.getPassager();
+                passagers += Math.max(1, reservation.getNombrePlaces());
+                if (notificationRepository.existsByDestinataireIdAndTrajetIdAndType(
+                        passager.getId(), trajet.getId(), TypeNotification.RAPPEL_DEPART)) continue;
+                String tel = conducteur != null && conducteur.getTelephone() != null && !conducteur.getTelephone().isBlank()
+                        ? " Conducteur : " + conducteur.getPrenom() + " (" + conducteur.getTelephone() + ")." : "";
+                creerNotification(passager, trajet, TypeNotification.RAPPEL_DEPART,
+                        "⏰ Départ dans 1 h (" + heure + ") : " + itineraire + lieuRdv(trajet) + "." + tel);
+            }
+            if (conducteur != null && passagers > 0 && !notificationRepository.existsByDestinataireIdAndTrajetIdAndType(
+                    conducteur.getId(), trajet.getId(), TypeNotification.RAPPEL_DEPART)) {
+                creerNotification(conducteur, trajet, TypeNotification.RAPPEL_DEPART,
+                        "⏰ Départ dans 1 h (" + heure + ") : " + itineraire + " avec " + passagers
+                                + " passager(s). Pensez à démarrer le trajet pour partager votre position.");
+            }
+        }
+    }
+
+    private static String lieuRdv(Trajet t) {
+        return t.getLieuRendezVous() != null && !t.getLieuRendezVous().isBlank()
+                ? " — rendez-vous : " + t.getLieuRendezVous() : "";
+    }
+
     @Scheduled(cron = "0 0 * * * *")
     @Transactional
     public void traiterTrajetsTermines() {
-        LocalDateTime maintenant = LocalDateTime.now();
+        LocalDateTime maintenant = LocalDateTime.now(TUNIS);
 
         List<Trajet> trajetsATerminer = trajetRepository.findTrajetsATerminer(maintenant);
 
@@ -167,7 +208,7 @@ public class NotificationService {
 
             for (Reservation reservation : reservations) {
 
-                if (!"CONFIRME".equals(reservation.getStatut())) continue;
+                if (reservation.getStatut() != StatutReservation.CONFIRME) continue;
 
                 Utilisateur passager = reservation.getPassager();
 
@@ -186,18 +227,9 @@ public class NotificationService {
 
                 if (dejaNotifie) continue;
 
-                Notification notif = new Notification();
-                notif.setDestinataire(passager);
-                notif.setTrajet(trajet);
-                notif.setType(TypeNotification.AVIS_A_DONNER);
-                notif.setMessage(
-                        "Votre trajet " + trajet.getVilleDepart()
-                                + " → " + trajet.getVilleArrivee()
-                                + " est terminé. N'oubliez pas de noter le conducteur !"
-                );
-                notif.setLu(false);
-                notif.setDateCreation(LocalDateTime.now());
-                notificationRepository.save(notif);
+                creerNotification(passager, trajet, TypeNotification.AVIS_A_DONNER,
+                        "Votre trajet " + trajet.getVilleDepart() + " → " + trajet.getVilleArrivee()
+                                + " est terminé. N'oubliez pas de noter le conducteur !");
             }
         }
     }

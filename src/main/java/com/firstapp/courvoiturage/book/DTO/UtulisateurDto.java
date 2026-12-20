@@ -55,4 +55,12 @@ public class UtulisateurDto {
     private Integer nombreAvisConducteur;
     private Integer nombreTrajets;
     private Integer nombrePassagers;
-}
+
+    // ↩️ Annulations (confiance) et 🎁 parrainage
+    private Integer nombreAnnulations;
+    private Integer nombreFilleuls;
+
+    /** Code d'un parrain saisi à l'inscription (jamais renvoyé dans les réponses). */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
+    private String codeParrain;
+}
