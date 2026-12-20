@@ -262,12 +262,18 @@ public class TrajetService {
         String a = normaliserVille(arrivee);
         return trajetRepository.findAll().stream()
                 .filter(t -> t.getDateDepart() != null && t.getDateDepart().isAfter(maintenant))
-                .filter(t -> d.isEmpty() || normaliserVille(t.getVilleDepart()).contains(d))
-                .filter(t -> a.isEmpty() || normaliserVille(t.getVilleArrivee()).contains(a))
+                .filter(t -> d.isEmpty() || villeCorrespond(t.getVilleDepart(), d))
+                .filter(t -> a.isEmpty() || villeCorrespond(t.getVilleArrivee(), a))
                 .sorted(java.util.Comparator.comparing(Trajet::getDateDepart))
                 .limit(30)
                 .map(this::toDTO)
                 .toList();
+    }
+
+    /** « Nabeul, Nabeul, Tunisie » ne doit pas correspondre à « Tunis » : on ignore le pays et on compare des mots entiers. */
+    private static boolean villeCorrespond(String villeTrajet, String recherche) {
+        String v = normaliserVille(villeTrajet).replaceAll("\\btunisie\\b", " ");
+        return java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(recherche) + "\\b").matcher(v).find();
     }
 
     private static String normaliserVille(String v) {
