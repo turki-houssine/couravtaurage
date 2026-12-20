@@ -30,6 +30,10 @@ public class Utilisateur {
     private String motDePasse;
 
     private String telephone;
+
+    // 📱 Numéro confirmé par SMS (si l'utilisateur change de numéro, il n'est plus vérifié)
+    private String telephoneVerifie;
+
     private String photoUrl;
     private LocalDate dateInscription;
     private LocalDate dateNaissance;
@@ -77,6 +81,9 @@ public class Utilisateur {
 
     // ↩️ Réservations confirmées annulées par cet utilisateur (affiché sur le profil, pour la confiance)
     private Integer nombreAnnulations = 0;
+
+    // 🎫 Absences au rendez-vous (marquées par les conducteurs)
+    private Integer nombreAbsences = 0;
 
     // 🎁 Parrainage : code personnel et parrain éventuel
     @Column(unique = true, length = 12)

@@ -26,6 +26,7 @@ public class TrajetService {
     private final VehiculeRepository vehiculeRepository;
     private final NotificationRepository notificationRepository;
     private final ReservationRepository reservationRepository;
+    private final NotificationService notificationService;
     private final AvisRepository avisRepository;
     private final GroupeService groupeService;
     private final GroupeRepository groupeRepository;
@@ -33,6 +34,7 @@ public class TrajetService {
     private final AiLocationService aiLocationService;
     private final GeocodingService geocodingService;
     private final AlerteTrajetService alerteTrajetService;
+    private final DemandeTrajetService demandeTrajetService;
     private static final double EARTH_RADIUS_KM = 6371.0;
 
     private static final double FRACTION_MIN_FACTUREE = 0.10;
@@ -66,7 +68,7 @@ public class TrajetService {
         int semaines = dto.getRepetitionSemaines() == null ? 0 : Math.max(0, Math.min(dto.getRepetitionSemaines(), 12));
 
         if (jours.isEmpty() || semaines == 0 || dto.getDateDepart() == null) {
-            return creerUnTrajet(dto, null, java.time.Duration.ZERO);
+            return apresPublication(creerUnTrajet(dto, null, java.time.Duration.ZERO));
         }
 
         // 🔁 Trajet régulier : on crée chaque occurrence (même heure) sur les jours choisis
@@ -83,7 +85,38 @@ public class TrajetService {
             if (premier == null) premier = t;
             crees++;
         }
-        return premier;
+        return apresPublication(premier);
+    }
+
+    /**
+     * 🔔 Après la publication (une seule fois, même pour un trajet régulier) :
+     * alertes, demandes de passagers et anciens passagers de ce conducteur sont prévenus.
+     */
+    private Trajet apresPublication(Trajet t) {
+        if (t == null) return null;
+        alerteTrajetService.notifierCorrespondances(t);
+        demandeTrajetService.notifierCorrespondances(t);
+        notifierAnciensPassagers(t);
+        return t;
+    }
+
+    /** 🔁 Les passagers qui ont déjà fait ce trajet avec ce conducteur sont prévenus. */
+    private void notifierAnciensPassagers(Trajet t) {
+        try {
+            if (t.getConducteur() == null || t.getDateDepart() == null) return;
+            java.util.Set<Long> dejaPrevenus = new java.util.HashSet<>();
+            for (Utilisateur p : reservationRepository.anciensPassagersDuTrajet(
+                    t.getConducteur().getId(), t.getVilleDepart(), t.getVilleArrivee())) {
+                if (!dejaPrevenus.add(p.getId()) || dejaPrevenus.size() > 30) continue;
+                notificationService.creerNotification(p, t, TypeNotification.ALERTE_TRAJET,
+                        "🚗 " + t.getConducteur().getPrenom() + ", avec qui vous avez déjà voyagé, propose à nouveau "
+                                + t.getVilleDepart() + " → " + t.getVilleArrivee() + " le "
+                                + t.getDateDepart().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM 'à' HH'h'mm", java.util.Locale.FRENCH))
+                                + ".");
+            }
+        } catch (Exception e) {
+            // une notification ne doit jamais empêcher la publication
+        }
     }
 
     private Trajet creerUnTrajet(TrajetCreateDto dto, String serieId, java.time.Duration decalage) {
@@ -97,6 +130,14 @@ public class TrajetService {
         trajet.setPeageParPassager(dto.getPeageParPassager() != null && dto.getPeageParPassager().signum() > 0
                 ? dto.getPeageParPassager() : null);
         trajet.setEtudiant(Boolean.TRUE.equals(dto.getEtudiant()));
+        trajet.setBagage(java.util.List.of("PETIT", "MOYEN", "GRAND").contains(dto.getBagage()) ? dto.getBagage() : null);
+        trajet.setClimatisation(dto.getClimatisation());
+        trajet.setMusique(dto.getMusique());
+        trajet.setAnimaux(dto.getAnimaux());
+        trajet.setArrets(dto.getArrets() == null ? null : dto.getArrets().stream()
+                .filter(a -> a != null && !a.isBlank()).map(a -> a.trim().replace("|", " "))
+                .limit(8).reduce((a, b) -> a + "|" + b).orElse(null));
+        trajet.setEvenementId(dto.getEvenementId());
         trajet.setVilleDepart(dto.getVilleDepart());
         trajet.setLatDepart(dto.getLatDepart());
         trajet.setLngDepart(dto.getLngDepart());
@@ -128,8 +169,6 @@ public class TrajetService {
         Trajet saved = trajetRepository.save(trajet);
         actualiserStatutTrajet(saved);
         groupeService.creerGroupePourTrajet(saved);
-        // 🔔 Prévenir les utilisateurs qui ont une alerte pour ce trajet
-        alerteTrajetService.notifierCorrespondances(saved);
         return saved;
     }
 
@@ -169,6 +208,13 @@ public class TrajetService {
                 .peageParPassager(t.getPeageParPassager())
                 .etudiant(Boolean.TRUE.equals(t.getEtudiant()))
                 .conducteurNiveau(niveau(conducteur))
+                .bagage(t.getBagage())
+                .climatisation(t.getClimatisation())
+                .musique(t.getMusique())
+                .animaux(t.getAnimaux())
+                .arrets(t.getArrets() == null || t.getArrets().isBlank() ? java.util.List.of()
+                        : java.util.Arrays.asList(t.getArrets().split("\\|")))
+                .evenementId(t.getEvenementId())
                 .build();
     }
 
@@ -189,7 +235,11 @@ public class TrajetService {
         List<String> b = new java.util.ArrayList<>();
         if (u == null) return b;
         if (u.isEstVerifie()) b.add("EMAIL_VERIFIE");
-        if (u.getTelephone() != null && !u.getTelephone().isBlank()) b.add("TELEPHONE");
+        if (u.getTelephone() != null && !u.getTelephone().isBlank()) {
+            boolean confirme = u.getTelephoneVerifie() != null
+                    && u.getTelephoneVerifie().equals(SmsService.normaliser(u.getTelephone()));
+            b.add(confirme ? "TELEPHONE_VERIFIE" : "TELEPHONE");
+        }
         if (u.getPhotoUrl() != null && !u.getPhotoUrl().isBlank()) b.add("PHOTO");
         int avis = u.getNombreAvisConducteur() != null ? u.getNombreAvisConducteur() : 0;
         double note = u.getNoteMoyenneConducteur() != null ? u.getNoteMoyenneConducteur() : 0;
@@ -203,6 +253,27 @@ public class TrajetService {
                 .orElseThrow(() -> new RuntimeException("Trajet introuvable avec l'ID : " + id));
         actualiserStatutTrajet(trajet);
         return trajet;
+    }
+
+    /** Prochains trajets (30 max) dont la ville de départ / d'arrivée contient le texte donné. */
+    public List<TrajetDto> prochainsParVille(String depart, String arrivee) {
+        java.time.LocalDateTime maintenant = java.time.LocalDateTime.now(java.time.ZoneId.of("Africa/Tunis"));
+        String d = normaliserVille(depart);
+        String a = normaliserVille(arrivee);
+        return trajetRepository.findAll().stream()
+                .filter(t -> t.getDateDepart() != null && t.getDateDepart().isAfter(maintenant))
+                .filter(t -> d.isEmpty() || normaliserVille(t.getVilleDepart()).contains(d))
+                .filter(t -> a.isEmpty() || normaliserVille(t.getVilleArrivee()).contains(a))
+                .sorted(java.util.Comparator.comparing(Trajet::getDateDepart))
+                .limit(30)
+                .map(this::toDTO)
+                .toList();
+    }
+
+    private static String normaliserVille(String v) {
+        if (v == null) return "";
+        String s = java.text.Normalizer.normalize(v, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+        return s.toLowerCase().replace('-', ' ').trim();
     }
 
     public List<TrajetDto> getAllTrajetsDto(Long excludeConducteurId) {

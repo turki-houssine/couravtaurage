@@ -22,4 +22,10 @@ public class EconomiesController {
     public Map<String, Object> mesEconomies() {
         return economiesService.pour(utilisateurCourant.get());
     }
+
+    /** 💰 Mes revenus de conducteur, mois par mois. */
+    @GetMapping("/revenus")
+    public java.util.List<Map<String, Object>> mesRevenus() {
+        return economiesService.revenusParMois(utilisateurCourant.get());
+    }
 }

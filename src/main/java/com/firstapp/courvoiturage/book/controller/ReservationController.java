@@ -110,6 +110,35 @@ public class ReservationController {
         }
     }
 
+    // 🎫 Embarquement (conducteur)
+    @GetMapping("/trajet/{trajetId}/embarquement")
+    public ResponseEntity<?> listeEmbarquement(@PathVariable Long trajetId) {
+        try {
+            return ResponseEntity.ok(reservationService.listeEmbarquement(utilisateurCourant.get().getId(), trajetId));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/trajet/{trajetId}/embarquement")
+    public ResponseEntity<?> validerCode(@PathVariable Long trajetId, @RequestBody java.util.Map<String, String> body) {
+        try {
+            return ResponseEntity.ok(reservationService.validerCode(utilisateurCourant.get().getId(), trajetId, body.get("code")));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/{reservationId}/presence")
+    public ResponseEntity<?> presence(@PathVariable Long reservationId, @RequestParam boolean present) {
+        try {
+            reservationService.marquerPresence(utilisateurCourant.get().getId(), reservationId, present);
+            return ResponseEntity.ok(java.util.Map.of("ok", true));
+        } catch (RuntimeException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
     // ↩️ Annulation par le passager (en attente ou confirmée, avant le départ)
     @PostMapping("/passager/{passagerId}/{reservationId}/annuler")
     public ResponseEntity<?> annulerParPassager(@PathVariable Long passagerId, @PathVariable Long reservationId) {

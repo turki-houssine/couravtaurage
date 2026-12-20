@@ -41,4 +41,9 @@ public class ReservationDto {
 
     // 🔁 Abonnement (plusieurs dates d'un trajet régulier réservées ensemble)
     private String abonnementId;
+
+    // 🎫 Billet (seulement dans la liste du passager)
+    private String codeEmbarquement;
+    private Boolean embarque;
+    private Boolean absent;
 }

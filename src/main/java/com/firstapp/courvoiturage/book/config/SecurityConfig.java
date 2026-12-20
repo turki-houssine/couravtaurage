@@ -73,6 +73,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/suivi/public/**").permitAll()
                         // Clé publique des notifications push (le navigateur en a besoin pour s'abonner)
                         .requestMatchers(HttpMethod.GET, "/api/push/cle-publique").permitAll()
+                        // 🎉 Événements visibles par tous (même sans compte)
+                        .requestMatchers(HttpMethod.GET, "/api/evenements", "/api/evenements/*/trajets").permitAll()
                         // 🆕 AJOUTÉ — Page Contact
                         // GET coordonnées = public (adresse/email/tel affichés sans être connecté)
                         .requestMatchers(HttpMethod.GET, "/api/contact/coordonnees").permitAll()

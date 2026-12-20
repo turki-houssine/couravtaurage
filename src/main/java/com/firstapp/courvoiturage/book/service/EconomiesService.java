@@ -111,4 +111,41 @@ public class EconomiesService {
     private static double arrondi(double v) {
         return Math.round(v * 10.0) / 10.0;
     }
+
+    /** 💰 Revenus du conducteur par mois (6 derniers mois) : gains, passagers, trajets, km. */
+    @Transactional(readOnly = true)
+    public java.util.List<Map<String, Object>> revenusParMois(Utilisateur moi) {
+        LocalDateTime maintenant = LocalDateTime.now();
+        java.time.YearMonth courant = java.time.YearMonth.from(maintenant);
+        Map<java.time.YearMonth, double[]> mois = new java.util.TreeMap<>();
+        for (int i = 5; i >= 0; i--) mois.put(courant.minusMonths(i), new double[4]); // gains, passagers, trajets, km
+        for (Trajet t : trajetRepository.findByConducteurId(moi.getId())) {
+            if (t.getDateDepart() == null || t.getDateDepart().isAfter(maintenant)) continue;
+            double[] m = mois.get(java.time.YearMonth.from(t.getDateDepart()));
+            if (m == null) continue;
+            int passagers = 0;
+            double recu = 0;
+            for (Reservation r : reservationRepository.findByTrajetId(t.getId())) {
+                if (!effectuee(r, maintenant) || Boolean.TRUE.equals(r.getAbsent())) continue;
+                passagers += Math.max(1, r.getNombrePlaces());
+                recu += r.getPrix() != null ? r.getPrix().doubleValue() : prix(t) * Math.max(1, r.getNombrePlaces());
+            }
+            if (passagers == 0) continue;
+            m[0] += recu;
+            m[1] += passagers;
+            m[2] += 1;
+            m[3] += distanceRouteKm(t);
+        }
+        java.util.List<Map<String, Object>> out = new java.util.ArrayList<>();
+        mois.forEach((ym, v) -> {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("mois", ym.toString());
+            r.put("gainsDt", arrondi(v[0]));
+            r.put("passagers", (int) v[1]);
+            r.put("trajets", (int) v[2]);
+            r.put("km", Math.round(v[3]));
+            out.add(r);
+        });
+        return out;
+    }
 }

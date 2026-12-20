@@ -33,4 +33,12 @@ public class Reservation {
     // 🔁 Abonnement : même identifiant pour toutes les dates réservées ensemble
     @jakarta.persistence.Column(length = 40)
     private String abonnementId;
+
+    // 🎫 Billet d'embarquement : code montré par le passager au conducteur (jamais renvoyé au conducteur)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @jakarta.persistence.Column(length = 8)
+    private String codeEmbarquement;
+
+    private Boolean embarque = false;   // ✓ le passager est monté
+    private Boolean absent = false;     // ✗ le passager ne s'est pas présenté
 }

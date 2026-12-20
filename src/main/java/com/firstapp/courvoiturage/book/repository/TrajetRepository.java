@@ -24,6 +24,9 @@ public interface TrajetRepository extends JpaRepository<Trajet, Long> {
 
     // 🔁 Trajets réguliers : les prochaines dates d'une même série
     List<Trajet> findBySerieIdAndDateDepartAfterOrderByDateDepartAsc(String serieId, LocalDateTime apres);
+
+    // 🎉 Trajets vers un événement
+    List<Trajet> findByEvenementIdAndDateDepartAfterOrderByDateDepartAsc(Long evenementId, LocalDateTime apres);
     @Query("SELECT CAST(t.dateDepart AS LocalDate), COUNT(t) FROM Trajet t " +
             "WHERE t.dateDepart >= :depuis " +
             "GROUP BY CAST(t.dateDepart AS LocalDate) ORDER BY CAST(t.dateDepart AS LocalDate)")

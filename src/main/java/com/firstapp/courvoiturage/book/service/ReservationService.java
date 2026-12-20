@@ -77,7 +77,7 @@ private final GroupeService groupeService;
                     " a demandé " + nombrePlaces + " place(s) sur votre trajet " +
                     trajet.getVilleDepart() + " → " + trajet.getVilleArrivee() +
                     " (de " + lieuDepartAffiche + " à " + lieuArriveeAffiche + ", sur votre chemin)" +
-                    " pour " + prixTotal + " DT";
+                    " pour " + prixTotal + " DT" + fiabilite(passager);
 
             Notification notif = new Notification();
             notif.setDestinataire(trajet.getConducteur());
@@ -246,7 +246,10 @@ private final GroupeService groupeService;
                 .conducteurId(conducteur != null ? conducteur.getId() : null)
                 .conducteurNom(conducteur != null ? conducteur.getNom() : null)
                 .conducteurPrenom(conducteur != null ? conducteur.getPrenom() : null)
-                .abonnementId(r.getAbonnementId());
+                .abonnementId(r.getAbonnementId())
+                .codeEmbarquement(r.getStatut() == StatutReservation.CONFIRME ? codeEmbarquement(r) : null)
+                .embarque(Boolean.TRUE.equals(r.getEmbarque()))
+                .absent(Boolean.TRUE.equals(r.getAbsent()));
 
         // 👇 AJOUTÉ — cherche l'avis existant écrit par ce passager, sur ce conducteur, pour ce trajet
         if (r.getStatut() == StatutReservation.TERMINE && trajet != null && conducteur != null) {
@@ -484,7 +487,7 @@ private final GroupeService groupeService;
             notif.setMessage("🔁 " + passager.getPrenom() + " " + passager.getNom() + " demande " + nombrePlaces
                     + " place(s) pour " + reservees.size() + " date(s) de votre trajet régulier "
                     + t0.getVilleDepart() + " → " + t0.getVilleArrivee() + " : " + String.join(", ", reservees)
-                    + " (" + total + " DT au total). Confirmer acceptera toutes ces dates.");
+                    + " (" + total + " DT au total). Confirmer acceptera toutes ces dates." + fiabilite(passager));
             notif.setLu(false);
             notif.setDateCreation(LocalDateTime.now());
             notificationRepository.save(notif);
@@ -504,5 +507,118 @@ private final GroupeService groupeService;
         return reservationRepository.findByAbonnementId(r.getAbonnementId()).stream()
                 .filter(x -> !x.getId().equals(r.getId()) && x.getStatut() == StatutReservation.EN_ATTENTE)
                 .toList();
+    }
+
+    // ════════════ 🎫 Embarquement ════════════
+    private static final String ALPHABET_CODE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private final java.security.SecureRandom hasard = new java.security.SecureRandom();
+
+    /** Code du billet, créé à la première demande. */
+    @Transactional
+    public String codeEmbarquement(Reservation r) {
+        if (r.getCodeEmbarquement() == null) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 6; i++) sb.append(ALPHABET_CODE.charAt(hasard.nextInt(ALPHABET_CODE.length())));
+            r.setCodeEmbarquement(sb.toString());
+            reservationRepository.save(r);
+        }
+        return r.getCodeEmbarquement();
+    }
+
+    private Trajet trajetDuConducteur(Long conducteurId, Long trajetId) {
+        Trajet t = trajetRepository.findById(trajetId).orElseThrow(() -> new RuntimeException("Trajet introuvable"));
+        if (t.getConducteur() == null || !t.getConducteur().getId().equals(conducteurId)) {
+            throw new RuntimeException("Ce trajet ne vous appartient pas.");
+        }
+        return t;
+    }
+
+    /** Liste des passagers confirmés pour l'écran d'embarquement du conducteur. */
+    public java.util.List<java.util.Map<String, Object>> listeEmbarquement(Long conducteurId, Long trajetId) {
+        trajetDuConducteur(conducteurId, trajetId);
+        return reservationRepository.findByTrajetId(trajetId).stream()
+                .filter(r -> r.getStatut() == StatutReservation.CONFIRME || r.getStatut() == StatutReservation.TERMINE)
+                .map(r -> {
+                    java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("reservationId", r.getId());
+                    m.put("passagerId", r.getPassager().getId());
+                    m.put("passagerNote", r.getPassager().getNoteMoyennePassager());
+                    m.put("passagerNombreAvis", r.getPassager().getNombreAvisPassager());
+                    m.put("passagerAbsences", r.getPassager().getNombreAbsences() == null ? 0 : r.getPassager().getNombreAbsences());
+                    m.put("dejaNote", r.getTrajet().getConducteur() != null && avisRepository
+                            .findByAuteurIdAndDestinataireIdAndTrajetId(r.getTrajet().getConducteur().getId(), r.getPassager().getId(), trajetId)
+                            .isPresent());
+                    m.put("trajetCommence", r.getTrajet().getDateDepart() != null
+                            && !LocalDateTime.now(TUNIS).isBefore(r.getTrajet().getDateDepart()));
+                    m.put("passagerPrenom", r.getPassager().getPrenom());
+                    m.put("passagerNom", r.getPassager().getNom());
+                    m.put("passagerTelephone", r.getPassager().getTelephone());
+                    m.put("nombrePlaces", r.getNombrePlaces());
+                    m.put("embarque", Boolean.TRUE.equals(r.getEmbarque()));
+                    m.put("absent", Boolean.TRUE.equals(r.getAbsent()));
+                    return m;
+                }).toList();
+    }
+
+    /** Le conducteur saisit (ou scanne) le code du billet : le passager est marqué « monté ». */
+    @Transactional
+    public java.util.Map<String, Object> validerCode(Long conducteurId, Long trajetId, String code) {
+        trajetDuConducteur(conducteurId, trajetId);
+        String c = code == null ? "" : code.trim().toUpperCase(java.util.Locale.ROOT);
+        Reservation r = reservationRepository.findByTrajetId(trajetId).stream()
+                .filter(x -> x.getStatut() == StatutReservation.CONFIRME && c.equals(x.getCodeEmbarquement()))
+                .findFirst()
+                .orElseThrow(() -> new RuntimeException("Code inconnu pour ce trajet. Vérifiez le billet du passager."));
+        r.setEmbarque(true);
+        r.setAbsent(false);
+        reservationRepository.save(r);
+        return java.util.Map.of("passager", r.getPassager().getPrenom() + " " + r.getPassager().getNom(),
+                "nombrePlaces", r.getNombrePlaces());
+    }
+
+    /** Marquage manuel : monté, ou absent (à partir de l'heure de départ). */
+    @Transactional
+    public void marquerPresence(Long conducteurId, Long reservationId, boolean present) {
+        Reservation r = reservationRepository.findById(reservationId)
+                .orElseThrow(() -> new RuntimeException("Réservation introuvable"));
+        Trajet t = trajetDuConducteur(conducteurId, r.getTrajet().getId());
+        if (r.getStatut() != StatutReservation.CONFIRME && r.getStatut() != StatutReservation.TERMINE) {
+            throw new RuntimeException("Cette réservation n'est pas confirmée.");
+        }
+        if (present) {
+            r.setEmbarque(true);
+            if (Boolean.TRUE.equals(r.getAbsent())) {
+                r.setAbsent(false);
+                Utilisateur p = r.getPassager();
+                p.setNombreAbsences(Math.max(0, (p.getNombreAbsences() == null ? 0 : p.getNombreAbsences()) - 1));
+                utilisateurRepository.save(p);
+            }
+            reservationRepository.save(r);
+            return;
+        }
+        if (t.getDateDepart() != null && LocalDateTime.now(TUNIS).isBefore(t.getDateDepart())) {
+            throw new RuntimeException("Vous pourrez marquer un passager absent à partir de l'heure de départ.");
+        }
+        if (Boolean.TRUE.equals(r.getAbsent())) return;
+        r.setAbsent(true);
+        r.setEmbarque(false);
+        reservationRepository.save(r);
+        Utilisateur p = r.getPassager();
+        p.setNombreAbsences((p.getNombreAbsences() == null ? 0 : p.getNombreAbsences()) + 1);
+        utilisateurRepository.save(p);
+        notificationService.creerNotification(p, t, TypeNotification.TRAJET_MODIFIE,
+                "⚠️ Le conducteur vous a marqué absent pour " + t.getVilleDepart() + " → " + t.getVilleArrivee()
+                        + ". Si c'est une erreur, contactez-le. Pensez à annuler à l'avance si vous ne pouvez pas venir.");
+    }
+
+    /** « · ⭐ 4,6 (8 avis) · 1 absence » : aide le conducteur à accepter une demande. */
+    private static String fiabilite(Utilisateur p) {
+        StringBuilder sb = new StringBuilder();
+        int avis = p.getNombreAvisPassager() == null ? 0 : p.getNombreAvisPassager();
+        if (avis > 0) sb.append(" · ⭐ ").append(p.getNoteMoyennePassager()).append(" (").append(avis).append(" avis)");
+        else sb.append(" · nouveau passager");
+        int absences = p.getNombreAbsences() == null ? 0 : p.getNombreAbsences();
+        if (absences > 0) sb.append(" · ").append(absences).append(absences > 1 ? " absences" : " absence");
+        return sb.toString();
     }
 }

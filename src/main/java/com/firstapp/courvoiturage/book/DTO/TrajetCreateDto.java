@@ -35,5 +35,13 @@ public class TrajetCreateDto {
     private Double lngRendezVous;
     private java.math.BigDecimal peageParPassager;
     private Boolean etudiant;
+
+    // 🧳 confort, 📍 arrêts, 🎉 événement
+    private String bagage;
+    private Boolean climatisation;
+    private Boolean musique;
+    private Boolean animaux;
+    private java.util.List<String> arrets;
+    private Long evenementId;
     
 }

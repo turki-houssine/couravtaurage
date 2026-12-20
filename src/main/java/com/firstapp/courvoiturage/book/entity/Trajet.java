@@ -50,6 +50,20 @@ public class Trajet {
     // 🎓 Trajet pour étudiants (vers une université / un ISET)
     private Boolean etudiant = false;
 
+    // 🧳 Bagages (PETIT, MOYEN, GRAND) et confort
+    @Column(length = 10)
+    private String bagage;
+    private Boolean climatisation;
+    private Boolean musique;
+    private Boolean animaux;
+
+    // 📍 Arrêts intermédiaires, dans l'ordre, séparés par « | » (ex. « Korba|Nabeul »)
+    @Column(length = 500)
+    private String arrets;
+
+    // 🎉 Événement desservi (match, festival…)
+    private Long evenementId;
+
     @ManyToOne
     @JoinColumn(name = "conducteur_id")
     private Utilisateur conducteur;

@@ -33,6 +33,13 @@ public class TrajetController {
 
     // 🎯 GET http://localhost:8082/trajets
     // 🔁 Les prochaines dates d'un trajet régulier
+    /** 🔎 Pages « covoiturage Tunis → Sousse » : prochains trajets entre deux villes (public). */
+    @GetMapping("/ville")
+    public List<TrajetDto> parVille(@RequestParam(required = false) String depart,
+                                    @RequestParam(required = false) String arrivee) {
+        return trajetService.prochainsParVille(depart, arrivee);
+    }
+
     @GetMapping("/serie/{serieId}")
     public List<TrajetDto> getSerie(@PathVariable String serieId) {
         return trajetService.getSerie(serieId);

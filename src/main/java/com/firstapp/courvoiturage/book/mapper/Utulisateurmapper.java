@@ -42,6 +42,7 @@ public class Utulisateurmapper {
                 .nombrePassagers(nombrePassagers)
                 .nombreAnnulations(u.getNombreAnnulations() == null ? 0 : u.getNombreAnnulations())
                 .nombreFilleuls(u.getNombreFilleuls() == null ? 0 : u.getNombreFilleuls())
+                .nombreAbsences(u.getNombreAbsences() == null ? 0 : u.getNombreAbsences())
                 .build();
     }
 

@@ -51,4 +51,11 @@ public class TrajetDto {
     private Boolean etudiant;
     private String conducteurNiveau;
 
+    private String bagage;
+    private Boolean climatisation;
+    private Boolean musique;
+    private Boolean animaux;
+    private java.util.List<String> arrets;
+    private Long evenementId;
+
 }

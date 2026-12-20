@@ -29,6 +29,16 @@ public interface ReservationRepository extends JpaRepository<Reservation,Long> {
     // 🔁 Toutes les réservations d'un même abonnement
     java.util.List<Reservation> findByAbonnementId(String abonnementId);
 
+    // 🚗 Passagers ayant déjà voyagé avec ce conducteur sur ce trajet
+    @Query("SELECT DISTINCT r.passager FROM Reservation r WHERE r.trajet.conducteur.id = :conducteurId " +
+            "AND LOWER(r.trajet.villeDepart) = LOWER(:depart) AND LOWER(r.trajet.villeArrivee) = LOWER(:arrivee) " +
+            "AND r.statut IN (com.firstapp.courvoiturage.book.entity.StatutReservation.CONFIRME, " +
+            "com.firstapp.courvoiturage.book.entity.StatutReservation.TERMINE)")
+    java.util.List<com.firstapp.courvoiturage.book.entity.Utilisateur> anciensPassagersDuTrajet(
+            @org.springframework.data.repository.query.Param("conducteurId") Long conducteurId,
+            @org.springframework.data.repository.query.Param("depart") String depart,
+            @org.springframework.data.repository.query.Param("arrivee") String arrivee);
+
     // 📊 Statistiques admin
     @org.springframework.data.jpa.repository.Query("SELECT CAST(r.dateReservation AS LocalDate), COUNT(r) FROM Reservation r " +
             "WHERE r.dateReservation >= :depuis " +
